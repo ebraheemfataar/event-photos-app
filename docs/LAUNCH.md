@@ -9,7 +9,8 @@ deleted. Related: [PRICING.md](PRICING.md), [ROADMAP.md](ROADMAP.md),
 
 - [ ] **Domain** bought (e.g. a `.co.za`) and pointed at Vercel. Needed for a proper web address and for email.
 - [ ] **Email (Resend):** account, verify the domain (DNS records), then `RESEND_API_KEY` + `EMAIL_FROM` (e.g. `receipts@yourdomain.co.za`) on Vercel. Templates are ready: `/admin/emails`. Then wire the 7-day / 1-day expiry reminders into the daily job (`app/api/cron/expire`) — the only email code still to write.
-- [ ] **Terms:** set `SUPPORT_EMAIL` in `app/terms/page.tsx`, update `UPDATED`, and have the terms and refund policy reviewed (Consumer Protection Act, ECT Act cooling-off, POPIA).
+- [ ] **Support email:** `SUPPORT_EMAIL` in `lib/site.ts` is a temporary address (`admin@himify.co.za`); swap it for the Snap & Share mailbox once the domain exists. It shows on `/terms`, `/privacy` and the consent card's policy.
+- [ ] **Terms & privacy review:** have `/terms` (refund policy, Consumer Protection Act, ECT Act cooling-off) and `/privacy` (POPIA) reviewed; update `UPDATED` in both pages. The privacy page should name the responsible party (your legal / company name and address) once you know which entity runs Snap & Share.
 - [ ] **PayFast live account:** verified and activated; in PayFast → Settings → Developer Settings set a **passphrase**; note the live merchant id / key.
 - [ ] **Sandbox dress rehearsal on a Vercel preview:** sandbox `PAYFAST_*` vars on the **Preview** environment only, create a throwaway album, upgrade, "Complete Payment" — it should come back upgraded by itself (real ITN). Delete the album from `/admin` afterwards.
 - [ ] **Thumbnails / big albums / migrations:** confirm production has migrations up to **0016** (`supabase/migrations/`). 0016 (photo-based plans, event type, card text) must run **before** deploying the code that uses it.

@@ -70,7 +70,7 @@ Video uploads (Medium+; blocked on Free/Small in the 2c upload step), full-res d
 **Launch checklist:** [LAUNCH.md](LAUNCH.md) (one place for everything; the SQL step is `supabase/launch/pricing-launch.sql`).
 
 ## Open items
-- Refund policy and terms of sale (needed before Stage B goes live) — `/terms` has original draft terms (CPA, ECT Act 7-day cooling-off until guests start sharing, POPIA); set `SUPPORT_EMAIL` in app/terms/page.tsx and have them reviewed before launch.
+- Refund policy and terms of sale (needed before Stage B goes live) — `/terms` has original draft terms (CPA, ECT Act 7-day cooling-off until guests start sharing, POPIA); `/privacy` covers POPIA; the contact address is `SUPPORT_EMAIL` in `lib/site.ts` (temporary until the domain). Have both reviewed before launch.
 - Email provider for receipts/reminders: wired for Resend via `fetch` (no package); needs an account + `RESEND_API_KEY` / `EMAIL_FROM`. Expiry reminders still to build on top.
 - Your own PayFast sandbox account for a real sandbox payment from a deployed preview (ITNs can't reach localhost); production credentials added to Vercel as Sensitive.
 

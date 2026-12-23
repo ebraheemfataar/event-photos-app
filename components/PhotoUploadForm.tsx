@@ -18,6 +18,9 @@ const MAX_STAGED = 30;
 
 type Staged = { id: string; file: File; url: string };
 
+/** What the album page needs to warn before photos are lost. */
+export type UploadStatus = { staged: number; uploading: boolean };
+
 /** Composer: pick photos (camera or library) → they're staged as previews →
  * add a name / prompt → "Share" uploads them through the server flow
  * (lib/uploadActions.ts). Nothing uploads until Share is tapped. */
@@ -26,6 +29,7 @@ export default function PhotoUploadForm({
   defaultName = "",
   hostToken,
   onUploaded,
+  onStatusChange,
 }: {
   eventId: string;
   /** Pre-filled "Your name" (the host page passes "Host"); editable. */
@@ -33,6 +37,10 @@ export default function PhotoUploadForm({
   /** Host page: marks uploads as the host's (never rate-limited or counted as a guest). */
   hostToken?: string;
   onUploaded?: (count: number) => void;
+  /** Staged photos / upload in progress, for "are you sure?" warnings. Also
+   * reported after the form unmounts, since an upload keeps going if the
+   * sheet is closed mid-way. */
+  onStatusChange?: (status: UploadStatus) => void;
 }) {
   const [guestName, setGuestName] = useState(defaultName);
   const [selectedPromptId, setSelectedPromptId] = useState<string | null>(null);
@@ -49,6 +57,26 @@ export default function PhotoUploadForm({
   useEffect(() => {
     const urls = urlsRef.current;
     return () => urls.forEach((u) => URL.revokeObjectURL(u));
+  }, []);
+
+  // Report staged / uploading to the album page. Refs, because the upload loop
+  // outlives the form if the sheet is closed while it runs.
+  const statusRef = useRef(onStatusChange);
+  const uploadingRef = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    statusRef.current = onStatusChange;
+  });
+  useEffect(() => {
+    statusRef.current?.({ staged: staged.length, uploading: isUploading });
+  }, [staged.length, isUploading]);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      // Closing the sheet discards staged photos; an upload may still be running.
+      statusRef.current?.({ staged: 0, uploading: uploadingRef.current });
+    };
   }, []);
 
   function release(item: Staged) {
@@ -99,6 +127,7 @@ export default function PhotoUploadForm({
     setError(null);
     setNotice(null);
     setIsUploading(true);
+    uploadingRef.current = true;
     setProgress({ done: 0, total: queue.length });
     const supabase = createSupabaseClient();
     const guestId = getGuestId();
@@ -148,8 +177,11 @@ export default function PhotoUploadForm({
       const reason = e instanceof UploadError ? e.message : "Upload failed. Check your connection and try again.";
       setError(shared > 0 ? `${shared} shared. ${reason}` : reason);
     } finally {
+      uploadingRef.current = false;
       setIsUploading(false);
       setProgress(null);
+      // Unmounted (sheet closed mid-upload): the effect above won't run again.
+      if (!mountedRef.current) statusRef.current?.({ staged: 0, uploading: false });
     }
   }
 

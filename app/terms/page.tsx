@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { LogoIcon } from "@/components/icons";
+import LegalPage, { type LegalSection } from "@/components/LegalPage";
 
 export const metadata: Metadata = {
   title: "Terms, refunds & privacy · Snap & Share",
@@ -9,11 +9,10 @@ export const metadata: Metadata = {
 
 // Original terms written for how Snap & Share works (South Africa: Consumer
 // Protection Act, ECT Act, POPIA). Have them reviewed before launch.
-// Set SUPPORT_EMAIL to the address customers should write to.
-const SUPPORT_EMAIL = "";
-const UPDATED = "19 November 2026";
+// The contact address lives in lib/site.ts (SUPPORT_EMAIL).
+const UPDATED = "23 December 2026";
 
-const SECTIONS: { id: string; title: string; body: React.ReactNode }[] = [
+const SECTIONS: LegalSection[] = [
   {
     id: "about",
     title: "1. What Snap & Share is",
@@ -149,6 +148,9 @@ const SECTIONS: { id: string; title: string; body: React.ReactNode }[] = [
           PayFast for payments and an email provider for receipts). You can ask us what we hold about you, or to correct or delete it, by
           contacting us. The host can delete the whole album at any time by contacting us, and guests can delete their own photos.
         </p>
+        <p>
+          The full details are in our <Link href="/privacy">privacy policy</Link>.
+        </p>
       </>
     ),
   },
@@ -184,64 +186,12 @@ const SECTIONS: { id: string; title: string; body: React.ReactNode }[] = [
 
 export default function TermsPage() {
   return (
-    <div className="min-h-dvh bg-bg text-ink">
-      <header className="flex h-16 items-center px-[18px] md:h-[76px] md:px-10">
-        <Link href="/" className="flex items-center gap-2.5">
-          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-btn text-btn-ink">
-            <LogoIcon size={18} strokeWidth={2.2} />
-          </span>
-          <span className="text-[17px] font-semibold tracking-[-0.02em]">Snap &amp; Share</span>
-        </Link>
-      </header>
-      <main className="mx-auto max-w-2xl px-5 pb-20 pt-6">
-        <div className="mono text-[11px] text-ink-3">Last updated {UPDATED}</div>
-        <h1 className="hd mt-2 text-[40px] leading-[1.02] md:text-[52px]">Terms, refunds &amp; privacy</h1>
-        <p className="mt-4 text-[17px] leading-relaxed text-ink-2">
-          The short version: your photos stay yours, you pay once per album (or nothing), you can cancel within 7 days before guests start
-          sharing, and albums are deleted when their plan ends.
-        </p>
-
-        <nav aria-label="On this page" className="mt-8 rounded-[20px] border border-line bg-surface p-4">
-          <div className="mono mb-2 text-[10px] text-ink-3">On this page</div>
-          <ol className="grid gap-1 text-sm sm:grid-cols-2">
-            {SECTIONS.map((s) => (
-              <li key={s.id}>
-                <a href={`#${s.id}`} className="text-ink-2 hover:text-ink hover:underline">
-                  {s.title}
-                </a>
-              </li>
-            ))}
-          </ol>
-        </nav>
-
-        <div className="mt-10 flex flex-col gap-10">
-          {SECTIONS.map((s) => (
-            <section key={s.id} id={s.id} className="scroll-mt-6">
-              <h2 className="text-xl font-semibold tracking-[-0.01em]">{s.title}</h2>
-              <div className="mt-3 flex flex-col gap-3 text-[15px] leading-relaxed text-ink-2 [&_li]:ml-5 [&_li]:list-disc [&_strong]:text-ink [&_ul]:flex [&_ul]:flex-col [&_ul]:gap-1.5">
-                {s.body}
-              </div>
-            </section>
-          ))}
-
-          <section id="contact" className="scroll-mt-6 rounded-[22px] border border-line bg-surface p-5">
-            <h2 className="text-xl font-semibold tracking-[-0.01em]">Contact us</h2>
-            <p className="mt-2 text-[15px] leading-relaxed text-ink-2">
-              {SUPPORT_EMAIL ? (
-                <>
-                  Questions, refunds or privacy requests:{" "}
-                  <a href={`mailto:${SUPPORT_EMAIL}`} className="font-semibold text-ink underline">
-                    {SUPPORT_EMAIL}
-                  </a>
-                  .
-                </>
-              ) : (
-                <>Questions, refunds or privacy requests: reply to your Snap &amp; Share receipt email, and we&apos;ll get back to you.</>
-              )}
-            </p>
-          </section>
-        </div>
-      </main>
-    </div>
+    <LegalPage
+      title="Terms, refunds & privacy"
+      updated={UPDATED}
+      intro="The short version: your photos stay yours, you pay once per album (or nothing), you can cancel within 7 days before guests start sharing, and albums are deleted when their plan ends."
+      sections={SECTIONS}
+      related={{ href: "/privacy", label: "Privacy policy" }}
+    />
   );
 }

@@ -24,6 +24,7 @@ every phase are in [`docs/design/snap-share-v4-spec.html`](design/snap-share-v4-
 | 8 | Reports & moderation | Planned | M |
 | 9 | Event location | Planned | S–M |
 | **E** | **Before an album expires:** reminders, "Download all" ZIP, grace period | Planned | M |
+| **F** | **Feedback round 1** (Dec 2026): POPIA gaps, exit warning, categories + tags, multi-day events; nice-to-haves parked | Planned | S–M |
 | **T** | **Event themes + event details** (cover, poster, date, note, links, link previews, table tent) | ✅ Shipped (`d8ca440`, migration 0008) | M |
 | **$A–D** | **Monetisation** — see [PRICING.md](PRICING.md) | A ✅ shipped; B 🔧 built (0015, off until launch); C–D planned | L |
 | — | Backlog / tech debt | Ongoing | — |
@@ -133,7 +134,7 @@ Goal: you can only see an event's photos if you know that event's id (i.e. you h
 
 Boards: *Guest — consent, delete own, report, limits*, *Handoff — safety, privacy & location* (column 01).
 
-- **Consent card** on first upload: "Guests of this event see what you post" · "We remove location from your photos" · "You can delete anything you post". Shown once per device.
+- ✅ **Consent card** on first upload: "Guests of this event see what you post" · "We remove location from your photos" · "You can delete anything you post". Shown once per device (built in Feedback round 1).
 - **Storage cleanup:** an Edge Function / scheduled job (service role) purges files whose `photos` row was deleted (closes the gap noted in `0004`).
 - **Retention:** `events.delete_after` (default `created_at + 90 days`); a daily job deletes expired events and their files; a "This album closes on …" banner. (Host reminder emails come with accounts in Phase 7.)
 
@@ -256,6 +257,22 @@ Order to build in:
 5. **Later:** push notifications. They need the site installable as an app (PWA), and iPhone support is limited, so email comes first. The host page already shows the countdown, amber in the last week.
 
 To decide: `PRICING.md` lists "ZIP export" as a future top-plan feature. Proposal: "download everything before deletion" is **free on every plan** (trust; POPIA leans towards letting people take their data), while paid plans keep extras such as full-resolution originals and a live slideshow.
+
+## Feedback round 1 (Dec 2026) · Size S–M · planned
+
+From showing the app at the Empower Capabilities course. Suggested order: 1 → 2 → 3 → 4.
+
+1. **POPIA & privacy (before launch, S).** 🔧 Built: consent card on first upload, once per device (`components/UploadConsent.tsx`, key `snap-upload-consent-v1`); `/privacy` policy page; `/terms` and `/privacy` share `components/LegalPage.tsx` and the contact `SUPPORT_EMAIL` (`lib/site.ts`, temporary address); Terms · Privacy links in the home footer. Already in place before: private bucket, link-only access, GPS stripped, guests delete their own photos. Still to do (on [LAUNCH.md](LAUNCH.md)): professional review, the responsible party's legal name, the real support mailbox.
+2. **"Are you sure?" before losing photos (S).** 🔧 Built: closing the upload sheet (✕, Escape, backdrop) with photos staged asks "Discard N photos?" (Keep editing / Discard); a running upload carries on if the sheet closes; the browser's leave-page prompt shows while photos are staged or uploading (`PhotoUploadForm` reports `onStatusChange` to `EventAlbum`).
+3. **Categories + hashtags (M), one feature.** Host-defined categories per event (e.g. Ceremony / Reception / Speeches, or Expo stand / Keynote), picked when uploading; guests can add #tags; filter chips on the album. Extends the existing photo prompts (`lib/prompts.ts`, `photos.prompt_id`). In-app tags only: pulling Instagram hashtags needs approved business API access.
+4. **Multi-day events (S–M).** Start and end date instead of one `event_date`; group the album by day ("Friday · Saturday · Sunday"). Per-day privacy (only some people see some days) belongs to Phase 6 (guest access).
+
+### Nice to have (later)
+
+- **Quiz / photo challenges.** Rather than a trivia quiz (a different product), a scavenger-hunt list built on prompts ("Selfie with the bride"), ticked off per guest, with a host leaderboard. Size M–L.
+- **"Don't allow screenshots."** Browsers can't block screenshots. Deterrents only: disable long-press "Save image", blur when the tab is hidden, optional watermark. Keeping strangers out is properly solved by Phase 6 access codes.
+- **"Take more and not limit."** To clarify: (a) a burst/continuous camera flow (today: "Take another"; S), or (b) bigger or no photo limits — limits are what the plans sell and bound storage; a bigger Free plan is a one-row change in `plans`.
+- **Body cams.** To clarify: guest video uploads (already planned for Medium, Stage D), wearable cameras (e.g. GoPro) uploading directly, or a photo style.
 
 ## Backlog / tech debt
 

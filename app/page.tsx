@@ -171,8 +171,16 @@ export default async function Home() {
 
       <footer className="mt-12 flex items-center justify-between border-t border-line px-[22px] py-6 md:mt-16 md:px-10">
         <span className="mono text-[11px] text-ink-3">© {new Date().getFullYear()} Snap &amp; Share</span>
-        <span className="flex items-center gap-1.5 text-[13px] text-ink-3">
-          <CameraIcon size={14} /> Made for celebrations
+        <span className="flex items-center gap-4 text-[13px] text-ink-3">
+          <Link href="/terms" className="hover:text-ink hover:underline">
+            Terms
+          </Link>
+          <Link href="/privacy" className="hover:text-ink hover:underline">
+            Privacy
+          </Link>
+          <span className="hidden items-center gap-1.5 sm:flex">
+            <CameraIcon size={14} /> Made for celebrations
+          </span>
         </span>
       </footer>
     </div>

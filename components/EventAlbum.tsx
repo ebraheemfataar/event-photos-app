@@ -18,7 +18,8 @@ import { forgetMyPhoto, getGuestId, useMyPhotoIds } from "@/lib/guestId";
 import { rememberAlbum } from "@/lib/myAlbums";
 import { DEFAULT_THEME } from "@/lib/themes";
 import { eventHandle, promptShortLabel, promptSwatch } from "@/lib/display";
-import PhotoUploadForm from "@/components/PhotoUploadForm";
+import PhotoUploadForm, { type UploadStatus } from "@/components/PhotoUploadForm";
+import UploadConsent from "@/components/UploadConsent";
 import QRCodeCard from "@/components/QRCodeCard";
 import Sheet from "@/components/Sheet";
 import AddPhotoFab from "@/components/AddPhotoFab";
@@ -111,6 +112,33 @@ export default function EventAlbum({
   const [filter, setFilter] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
+  // "Are you sure?" (Feedback round 1): staged-but-unshared photos are lost if
+  // the sheet closes, and leaving the page stops an upload part-way.
+  const [uploadStatus, setUploadStatus] = useState<UploadStatus>({ staged: 0, uploading: false });
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const unsaved = uploadStatus.staged > 0 || uploadStatus.uploading;
+  useEffect(() => {
+    if (!unsaved) return;
+    function warn(e: BeforeUnloadEvent) {
+      e.preventDefault();
+      e.returnValue = ""; // older browsers need this to show the prompt
+    }
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [unsaved]);
+
+  function openUpload() {
+    setConfirmDiscard(false);
+    setUploadOpen(true);
+  }
+
+  /** Close the upload sheet, asking first if picked photos haven't been shared.
+   * A running upload carries on in the background, so that closes freely. */
+  function requestCloseUpload() {
+    if (confirmDiscard) return setConfirmDiscard(false); // Escape / backdrop again = back to the form
+    if (uploadStatus.staged > 0 && !uploadStatus.uploading) return setConfirmDiscard(true);
+    setUploadOpen(false);
+  }
   const [qrOpen, setQrOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -128,7 +156,7 @@ export default function EventAlbum({
   const canUpload = mode === "guest" || mode === "host";
   // "Add a photo" placeholder after the last photo — only once every page has
   // loaded (otherwise it would sit in the middle) and while uploads are open.
-  const addAtEnd = canUpload && isActive && !hasMore ? () => setUploadOpen(true) : undefined;
+  const addAtEnd = canUpload && isActive && !hasMore ? openUpload : undefined;
   const canRemove = isHost && Boolean(onPhotoRemoved) && (demo || Boolean(hostToken));
   // Guests can delete photos they shared from this browser (Phase 2c). The
   // list is only a hint for showing the button; the server re-checks.
@@ -287,7 +315,7 @@ export default function EventAlbum({
       <>
         <button
           type="button"
-          onClick={() => setUploadOpen(true)}
+          onClick={openUpload}
           className="flex h-11 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-btn px-3 text-sm font-semibold text-btn-ink transition-opacity hover:opacity-90 active:scale-[0.97] lg:flex-none lg:gap-2 lg:px-5"
         >
           <PlusIcon size={17} />
@@ -314,7 +342,7 @@ export default function EventAlbum({
       <>
         <button
           type="button"
-          onClick={() => setUploadOpen(true)}
+          onClick={openUpload}
           className="flex h-11 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-btn px-4 text-sm font-semibold text-btn-ink transition-opacity hover:opacity-90 active:scale-[0.97] lg:flex-none lg:gap-2 lg:px-5"
         >
           <PlusIcon size={17} />
@@ -371,7 +399,7 @@ export default function EventAlbum({
           Live feed
         </SideItem>
         {canUpload && (
-          <SideItem onClick={() => setUploadOpen(true)} icon={<AddSquareIcon size={22} />}>
+          <SideItem onClick={openUpload} icon={<AddSquareIcon size={22} />}>
             Add photos
           </SideItem>
         )}
@@ -591,7 +619,7 @@ export default function EventAlbum({
             {photos.length === 0 ? (
               <EmptyState
                 mode={mode}
-                onAdd={() => setUploadOpen(true)}
+                onAdd={openUpload}
                 onInvite={goToInvite}
               />
             ) : view === "grid" ? (
@@ -636,7 +664,7 @@ export default function EventAlbum({
       {/* Floating "Add photos" (guests and the host, while uploads are open). */}
       {canUpload && isActive && (
         <AddPhotoFab
-          onClick={() => setUploadOpen(true)}
+          onClick={openUpload}
           hidden={uploadOpen || openIndex >= 0 || removeTarget !== null || editOpen || infoOpen || qrOpen || planOpen}
         />
       )}
@@ -665,7 +693,45 @@ export default function EventAlbum({
       </nav>
 
       {canUpload && (
-        <Sheet open={uploadOpen} onClose={() => setUploadOpen(false)} title="New photo">
+        <Sheet
+          open={uploadOpen}
+          onClose={requestCloseUpload}
+          title="New photo"
+          footer={
+            confirmDiscard ? (
+              <div role="alertdialog" aria-label="Discard photos?" className="flex flex-col gap-3">
+                <div>
+                  <p className="text-[15px] font-semibold">
+                    Discard {uploadStatus.staged === 1 ? "this photo" : `${uploadStatus.staged} photos`}?
+                  </p>
+                  <p className="mt-0.5 text-[13px] text-ink-3">
+                    {uploadStatus.staged === 1 ? "It hasn’t" : "They haven’t"} been shared yet.
+                  </p>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    data-autofocus
+                    onClick={() => setConfirmDiscard(false)}
+                    className="flex h-12 flex-1 items-center justify-center rounded-full bg-btn text-[15px] font-semibold text-btn-ink"
+                  >
+                    Keep editing
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmDiscard(false);
+                      setUploadOpen(false);
+                    }}
+                    className="flex h-12 flex-1 items-center justify-center rounded-full border border-line-strong text-[15px] font-semibold text-danger hover:bg-danger-bg"
+                  >
+                    Discard
+                  </button>
+                </div>
+              </div>
+            ) : undefined
+          }
+        >
           {demo ? (
             <div className="pb-2 text-center">
               <p className="mx-auto max-w-xs text-[15px] text-ink-2">
@@ -682,10 +748,12 @@ export default function EventAlbum({
               </Link>
             </div>
           ) : (
+            <UploadConsent>
             <PhotoUploadForm
               eventId={eventId}
               defaultName={isHost ? "Host" : undefined}
               hostToken={isHost && !demo ? hostToken : undefined}
+              onStatusChange={setUploadStatus}
               onUploaded={(n) => {
                 setUploadOpen(false);
                 notify(n === 1 ? "Shared to the album" : `${n} photos shared to the album`);
@@ -698,6 +766,7 @@ export default function EventAlbum({
                 }
               }}
             />
+            </UploadConsent>
           )}
         </Sheet>
       )}
