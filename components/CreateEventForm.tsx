@@ -8,6 +8,7 @@ import { DEFAULT_THEME, THEMES, type ThemeId } from "@/lib/themes";
 import { ArrowRightIcon } from "@/components/icons";
 import Spinner from "@/components/Spinner";
 import EventTypePicker from "@/components/EventTypePicker";
+import EventDatesField from "@/components/EventDatesField";
 import type { EventTypeId } from "@/lib/eventTypes";
 import { formatRand, type Plan } from "@/lib/plans";
 
@@ -36,6 +37,8 @@ export default function CreateEventForm({ plans = [], paymentsEnabled = false }:
   const [eventType, setEventType] = useState<EventTypeId | "">("");
   const [typeMissing, setTypeMissing] = useState(false);
   const [eventDate, setEventDate] = useState("");
+  const [eventEndDate, setEventEndDate] = useState("");
+  const [dayNames, setDayNames] = useState<Record<string, string>>({});
   const [note, setNote] = useState("");
   const [theme, setTheme] = useState<ThemeId>(DEFAULT_THEME);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -43,7 +46,7 @@ export default function CreateEventForm({ plans = [], paymentsEnabled = false }:
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    const checked = validateDetails({ name, theme, eventDate, note, links: [], eventType });
+    const checked = validateDetails({ name, theme, eventDate, eventEndDate, dayNames, note, links: [], eventType });
     if (!checked.ok) return setError(checked.error);
     if (!checked.value.event_type) {
       setTypeMissing(true);
@@ -64,6 +67,10 @@ export default function CreateEventForm({ plans = [], paymentsEnabled = false }:
         p_event_date: checked.value.event_date,
         p_note: checked.value.note,
         p_event_type: checked.value.event_type,
+        // Only sent for multi-day events, so a one-day album still works
+        // against a database that hasn't run 0018 yet.
+        ...(checked.value.event_end_date ? { p_event_end_date: checked.value.event_end_date } : {}),
+        ...(checked.value.day_names ? { p_day_names: checked.value.day_names } : {}),
       })
       .single<{ id: string; host_token: string }>();
 
@@ -105,12 +112,15 @@ export default function CreateEventForm({ plans = [], paymentsEnabled = false }:
         />
       </fieldset>
 
-      <label className="flex flex-col gap-[7px]">
-        <span className="text-sm font-medium">
-          Date <span className="text-ink-3">· optional</span>
-        </span>
-        <input type="date" value={eventDate} onChange={(e) => setEventDate(e.target.value)} className={FIELD} />
-      </label>
+      <EventDatesField
+        start={eventDate}
+        end={eventEndDate}
+        onStart={setEventDate}
+        onEnd={setEventEndDate}
+        names={dayNames}
+        onNames={setDayNames}
+        eventType={eventType || null}
+      />
 
       <label className="flex flex-col gap-[7px]">
         <span className="text-sm font-medium">

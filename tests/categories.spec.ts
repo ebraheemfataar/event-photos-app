@@ -218,7 +218,7 @@ test.describe("end-to-end", () => {
     await sheet.getByRole("button", { name: "Remove #Clients" }).click();
     await sheet.getByLabel("New hashtag").fill("#Cake-Sale!");
     await sheet.getByRole("button", { name: "Add hashtag" }).click();
-    await sheet.getByRole("button", { name: "Save details" }).click();
+    await sheet.getByRole("button", { name: "Save changes" }).click();
     await expect(page.getByText("Event details saved")).toBeVisible();
 
     const { data } = await service().from("events").select("categories, hashtags").eq("id", ev.id).single();

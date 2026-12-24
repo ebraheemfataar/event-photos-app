@@ -1,7 +1,8 @@
 import "server-only";
 import { cache } from "react";
 import { createServiceClient } from "@/lib/supabase/server";
-import type { Event, Photo, PhotoFilter } from "@/lib/types";
+import type { AlbumFacets, Event, Photo, PhotoFilter } from "@/lib/types";
+import { isDayId } from "@/lib/eventDays";
 import { planStatus, type AddOn, type Plan, type PlanStatus } from "@/lib/plans";
 import { normalizeTag } from "@/lib/tags";
 
@@ -15,13 +16,13 @@ export function isUuid(value: unknown): value is string {
   return typeof value === "string" && UUID_RE.test(value);
 }
 
-const PHOTO_COLUMNS = "id, event_id, storage_path, guest_name, content_type, prompt_id, tags, created_at, thumb_path";
+const PHOTO_COLUMNS = "id, event_id, storage_path, guest_name, content_type, prompt_id, tags, created_at, thumb_path, event_day";
 
 import { PHOTO_PAGE_SIZE } from "@/lib/paging";
 export { PHOTO_PAGE_SIZE };
 
 export const EVENT_COLUMNS =
-  "id, name, is_active, created_at, theme, event_date, note, cover_path, poster_path, links, plan, expires_at, extra_photos, legacy_uncapped, event_type, card_text, categories, classic_categories, hashtags";
+  "id, name, is_active, created_at, theme, event_date, event_end_date, day_names, hidden_days, note, cover_path, poster_path, links, plan, expires_at, extra_photos, legacy_uncapped, event_type, card_text, categories, classic_categories, hashtags";
 
 /** All plans, cheapest first. Limits live only in the `plans` table (0011). */
 export const getPlans = cache(async (): Promise<Plan[]> => {
@@ -93,33 +94,65 @@ export async function isEventHost(eventId: string, token: unknown): Promise<bool
   return data === true;
 }
 
-/** A filter from the browser, checked: a category id or a normalized tag.
- * `undefined` = the input was malformed (callers return nothing). */
-function cleanFilter(filter: unknown): { category?: string; tag?: string } | null | undefined {
+/** A filter from the browser, checked: a day, and a category id or a
+ * normalized tag. `undefined` = the input was malformed (callers return nothing). */
+function cleanFilter(filter: unknown): { category?: string; tag?: string; day?: string } | null | undefined {
   if (filter == null) return null;
+  if (typeof filter !== "object") return undefined;
   const f = filter as Record<string, unknown>;
-  if (typeof f.category === "string") return /^[a-z0-9-]{1,40}$/.test(f.category) ? { category: f.category } : undefined;
-  if (typeof f.tag === "string") {
-    const tag = normalizeTag(f.tag);
-    return tag ? { tag } : undefined;
+  const out: { category?: string; tag?: string; day?: string } = {};
+  if (f.category != null) {
+    if (typeof f.category !== "string" || !/^[a-z0-9-]{1,40}$/.test(f.category)) return undefined;
+    out.category = f.category;
   }
-  return undefined;
+  if (f.tag != null) {
+    const tag = typeof f.tag === "string" ? normalizeTag(f.tag) : null;
+    if (!tag) return undefined;
+    out.tag = tag;
+  }
+  if (f.day != null) {
+    if (!isDayId(f.day)) return undefined;
+    out.day = f.day;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/** Days to leave out, as a PostgREST list. Guests pass the event's hidden
+ * days (0019); hosts pass none. */
+function skipList(skipDays: string[]): string | null {
+  const days = skipDays.filter(isDayId);
+  return days.length ? `(${days.join(",")})` : null;
+}
+
+// The query builder's own type is too deep for a helper's signature.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type PhotoQuery = any;
+
+function narrow(query: PhotoQuery, f: { category?: string; tag?: string; day?: string } | null, skipDays: string[]): PhotoQuery {
+  if (f?.category) query = query.eq("prompt_id", f.category);
+  if (f?.tag) query = query.contains("tags", [f.tag]);
+  if (f?.day) query = query.eq("event_day", f.day);
+  const skip = skipList(skipDays);
+  if (skip) query = query.not("event_day", "in", skip);
+  return query;
 }
 
 /** The newest page of an album's photos (newest first), optionally only one
- * category or hashtag (0017). */
-export async function getEventPhotos(eventId: string, limit = PHOTO_PAGE_SIZE, filter: PhotoFilter = null): Promise<Photo[]> {
+ * category, hashtag (0017) or day (0018/0019), leaving out `skipDays`. */
+export async function getEventPhotos(
+  eventId: string,
+  limit = PHOTO_PAGE_SIZE,
+  filter: PhotoFilter = null,
+  skipDays: string[] = []
+): Promise<Photo[]> {
   const f = cleanFilter(filter);
   if (!isUuid(eventId) || f === undefined) return [];
-  let query = createServiceClient().from("photos").select(PHOTO_COLUMNS).eq("event_id", eventId);
-  if (f?.category) query = query.eq("prompt_id", f.category);
-  if (f?.tag) query = query.contains("tags", [f.tag]);
+  const query = narrow(createServiceClient().from("photos").select(PHOTO_COLUMNS).eq("event_id", eventId), f, skipDays);
   const { data } = await query
     .order("created_at", { ascending: false })
     .order("id", { ascending: false })
-    .limit(Math.min(Math.max(limit, 1), 100))
-    .returns<Photo[]>();
-  return data ?? [];
+    .limit(Math.min(Math.max(limit, 1), 100));
+  return (data as Photo[] | null) ?? [];
 }
 
 /** The next page: photos older than the given one (keyset on created_at, id),
@@ -128,78 +161,113 @@ export async function getEventPhotosBefore(
   eventId: string,
   before: { createdAt: string; id: string },
   limit = PHOTO_PAGE_SIZE,
-  filter: PhotoFilter = null
+  filter: PhotoFilter = null,
+  skipDays: string[] = []
 ): Promise<Photo[]> {
   const f = cleanFilter(filter);
   if (!isUuid(eventId) || !isUuid(before?.id) || Number.isNaN(Date.parse(before?.createdAt)) || f === undefined) return [];
   const at = new Date(before.createdAt).toISOString();
-  let query = createServiceClient()
-    .from("photos")
-    .select(PHOTO_COLUMNS)
-    .eq("event_id", eventId)
-    .or(`created_at.lt.${at},and(created_at.eq.${at},id.lt.${before.id})`);
-  if (f?.category) query = query.eq("prompt_id", f.category);
-  if (f?.tag) query = query.contains("tags", [f.tag]);
+  const query = narrow(
+    createServiceClient()
+      .from("photos")
+      .select(PHOTO_COLUMNS)
+      .eq("event_id", eventId)
+      .or(`created_at.lt.${at},and(created_at.eq.${at},id.lt.${before.id})`),
+    f,
+    skipDays
+  );
   const { data } = await query
     .order("created_at", { ascending: false })
     .order("id", { ascending: false })
-    .limit(Math.min(Math.max(limit, 1), 100))
+    .limit(Math.min(Math.max(limit, 1), 100));
+  return (data as Photo[] | null) ?? [];
+}
+
+/** A guest's own photos on days the host hid (0019): only they and the host
+ * see these. `guestHash` is the SHA-256 of their browser's guest id. */
+export async function getOwnHiddenPhotos(eventId: string, guestHash: string, hiddenDays: string[]): Promise<Photo[]> {
+  const days = hiddenDays.filter(isDayId);
+  if (!isUuid(eventId) || !/^[0-9a-f]{64}$/.test(guestHash) || days.length === 0) return [];
+  const { data } = await createServiceClient()
+    .from("photos")
+    .select(PHOTO_COLUMNS)
+    .eq("event_id", eventId)
+    .eq("guest_hash", guestHash)
+    .in("event_day", days)
+    .order("created_at", { ascending: false })
+    .limit(100)
     .returns<Photo[]>();
   return data ?? [];
 }
 
-/** Which categories have photos, and the most used hashtags, across the whole
- * album (not just the loaded page) — for the filter circles and tag chips.
- * Albums are capped at 2,000 photos by the plans, so reading two small
- * columns for all of them is cheap. */
-export async function getAlbumFacets(eventId: string): Promise<{ categories: string[]; tags: string[] }> {
-  if (!isUuid(eventId)) return { categories: [], tags: [] };
-  const { data } = await createServiceClient()
-    .from("photos")
-    .select("prompt_id, tags")
-    .eq("event_id", eventId)
+/** Which categories and days have photos (with per-day counts), and the most
+ * used hashtags, across the whole album (not just the loaded page) — for the
+ * day rail, filter circles and tag chips. Albums are capped at 2,000 photos
+ * by the plans, so reading a few small columns for all of them is cheap. */
+export async function getAlbumFacets(eventId: string, skipDays: string[] = []): Promise<AlbumFacets> {
+  if (!isUuid(eventId)) return { categories: [], tags: [], days: {} };
+  let query = createServiceClient().from("photos").select("prompt_id, tags, event_day, guest_name").eq("event_id", eventId);
+  const skip = skipList(skipDays);
+  if (skip) query = query.not("event_day", "in", skip);
+  const { data } = await query
     .limit(5000)
-    .returns<{ prompt_id: string | null; tags: string[] | null }[]>();
+    .returns<{ prompt_id: string | null; tags: string[] | null; event_day: string; guest_name: string | null }[]>();
   const categories = new Set<string>();
   const tagCounts = new Map<string, number>();
+  const dayPhotos = new Map<string, number>();
+  const dayGuests = new Map<string, Set<string>>();
   for (const row of data ?? []) {
     if (row.prompt_id) categories.add(row.prompt_id);
     for (const t of row.tags ?? []) tagCounts.set(t, (tagCounts.get(t) ?? 0) + 1);
+    dayPhotos.set(row.event_day, (dayPhotos.get(row.event_day) ?? 0) + 1);
+    const name = row.guest_name?.trim().toLowerCase();
+    if (name) {
+      if (!dayGuests.has(row.event_day)) dayGuests.set(row.event_day, new Set());
+      dayGuests.get(row.event_day)!.add(name);
+    }
   }
   const tags = [...tagCounts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 12).map(([t]) => t);
-  return { categories: [...categories], tags };
+  const days: AlbumFacets["days"] = {};
+  for (const [day, photos] of [...dayPhotos.entries()].sort()) days[day] = { photos, guests: dayGuests.get(day)?.size ?? 0 };
+  return { categories: [...categories], tags, days };
 }
 
-/** Album totals for the header: photos and distinct guest names (0014). */
-export async function getAlbumStats(eventId: string): Promise<{ photos: number; guests: number }> {
+/** Album totals for the header: photos and distinct guest names (0014),
+ * leaving out `skipDays` (guests don't count hidden days; 0019). */
+export async function getAlbumStats(eventId: string, skipDays: string[] = []): Promise<{ photos: number; guests: number }> {
   if (!isUuid(eventId)) return { photos: 0, guests: 0 };
-  const { data } = await createServiceClient().rpc("event_album_stats", { p_event_id: eventId });
+  const { data } = await createServiceClient().rpc("event_album_stats", { p_event_id: eventId, p_skip_days: skipDays.filter(isDayId) });
   const r = (data as { photos: number; guests: number }[] | null)?.[0];
   return { photos: Number(r?.photos ?? 0), guests: Number(r?.guests ?? 0) };
 }
 
 /** Several photos at once, only those that exist and belong to the event. */
-export async function getEventPhotosByIds(eventId: string, photoIds: string[]): Promise<Photo[]> {
+export async function getEventPhotosByIds(eventId: string, photoIds: string[], skipDays: string[] = []): Promise<Photo[]> {
   const ids = [...new Set(photoIds)].filter(isUuid).slice(0, 100);
   if (!isUuid(eventId) || ids.length === 0) return [];
-  const { data } = await createServiceClient()
-    .from("photos")
-    .select(PHOTO_COLUMNS)
-    .eq("event_id", eventId)
-    .in("id", ids)
-    .returns<Photo[]>();
+  let query = createServiceClient().from("photos").select(PHOTO_COLUMNS).eq("event_id", eventId).in("id", ids);
+  const skip = skipList(skipDays);
+  if (skip) query = query.not("event_day", "in", skip);
+  const { data } = await query.returns<Photo[]>();
   return data ?? [];
 }
 
-/** Storage path + type for serving a photo by id. */
+/** Storage path + type for serving a photo by id, and whether it's on a day
+ * the host hid (then only its private address serves it; 0019). */
 export async function getPhotoFile(
   photoId: string
-): Promise<{ storage_path: string; content_type: string | null; thumb_path: string | null } | null> {
+): Promise<{ storage_path: string; content_type: string | null; thumb_path: string | null; hidden: boolean } | null> {
   if (!isUuid(photoId)) return null;
   const { data } = await createServiceClient()
     .from("photos")
-    .select("storage_path, content_type, thumb_path")
+    .select("storage_path, content_type, thumb_path, event_day, events(hidden_days)")
     .eq("id", photoId)
-    .maybeSingle<{ storage_path: string; content_type: string | null; thumb_path: string | null }>();
-  return data;
+    .maybeSingle<{ storage_path: string; content_type: string | null; thumb_path: string | null; event_day: string; events: { hidden_days: string[] | null } | null }>();
+  if (!data) return null;
+  return {
+    storage_path: data.storage_path,
+    content_type: data.content_type,
+    thumb_path: data.thumb_path,
+    hidden: (data.events?.hidden_days ?? []).includes(data.event_day),
+  };
 }

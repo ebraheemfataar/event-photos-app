@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { eventShowsBadge, getAlbumFacets, getAlbumStats, getEvent, getEventPhotos } from "@/lib/data";
+import { eventShowsBadge, getEvent } from "@/lib/data";
+import { loadAlbum } from "@/lib/albumView";
 import { formatEventDate } from "@/lib/eventDetails";
 import PhotoGallery from "@/components/PhotoGallery";
 
@@ -16,7 +17,7 @@ export async function generateMetadata({
   const robots = { index: false, follow: false };
   if (!event || !event.is_active) return { title: "Album not found · Snap & Share", robots };
   const description =
-    [formatEventDate(event.event_date), event.note || "Add your photos to the shared album: no app, no login."]
+    [formatEventDate(event.event_date, event.event_end_date), event.note || "Add your photos to the shared album: no app, no login."]
       .filter(Boolean)
       .join(" · ");
   const title = `${event.name} · Snap & Share`;
@@ -33,19 +34,15 @@ export default async function GuestPage({
   const event = await getEvent(id);
   if (!event || !event.is_active) notFound();
 
-  const [photos, showBadge, stats, facets] = await Promise.all([
-    getEventPhotos(event.id),
-    eventShowsBadge(event),
-    getAlbumStats(event.id),
-    getAlbumFacets(event.id),
-  ]);
+  const [album, showBadge] = await Promise.all([loadAlbum(event, false), eventShowsBadge(event)]);
 
   return (
     <PhotoGallery
       event={event}
-      initialPhotos={photos}
-      initialStats={stats}
-      initialFacets={facets}
+      initialPhotos={album.photos}
+      initialStats={album.stats}
+      initialFacets={album.facets}
+      initialFilter={album.filter}
       mode="guest"
       showBadge={showBadge}
     />

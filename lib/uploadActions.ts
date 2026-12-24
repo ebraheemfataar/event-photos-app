@@ -1,6 +1,6 @@
 "use server";
 
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { createServiceClient } from "@/lib/supabase/server";
 import { getEvent, getPlans, isEventHost, isUuid } from "@/lib/data";
 import { planLimitsEnforced } from "@/lib/payments/config";
@@ -8,6 +8,8 @@ import { categoriesFor } from "@/lib/categories";
 import { pickTags, tagsFor } from "@/lib/tags";
 import { isExpired, photoCapOf } from "@/lib/plans";
 import { networkHash } from "@/lib/requestIp";
+import { hashGuest } from "@/lib/guestHash";
+import { eventDays, isDayId } from "@/lib/eventDays";
 import {
   ALBUM_MAX_PHOTOS,
   GUEST_UPLOADS_PER_HOUR,
@@ -27,7 +29,6 @@ import {
 type Failure = { ok: false; error: string };
 
 const BUCKET = "event-photos";
-const hashGuest = (guestId: string) => createHash("sha256").update(`guest:${guestId}`).digest("hex");
 
 const hourAgo = () => new Date(Date.now() - 60 * 60 * 1000).toISOString();
 
@@ -145,7 +146,10 @@ export async function finishPhotoUpload(input: {
   promptId?: string | null;
   /** Hashtags tapped from the album's list; anything else is dropped. */
   tags?: string[] | null;
-}): Promise<{ ok: true } | Failure> {
+  /** Hosts only: put the photo on this day of a multi-day event (0019).
+   * Guests' photos always go to the day they're added. */
+  eventDay?: string | null;
+}): Promise<{ ok: true; eventDay: string | null } | Failure> {
   const { eventId, photoId, guestId } = input ?? {};
   if (!isUuid(eventId) || !isUuid(photoId) || !isUuid(guestId)) return { ok: false, error: "Something's off with this upload." };
   const supabase = createServiceClient();
@@ -178,7 +182,9 @@ export async function finishPhotoUpload(input: {
 
   const name = String(input.guestName ?? "").trim().slice(0, MAX_GUEST_NAME) || null;
   const wantsTags = Array.isArray(input.tags) && input.tags.length > 0;
-  const event = input.promptId || wantsTags ? await getEvent(eventId) : null;
+  const wantsDay = ticket.by_host && isDayId(input.eventDay);
+  const event = input.promptId || wantsTags || wantsDay ? await getEvent(eventId) : null;
+  const eventDay = event && wantsDay && eventDays(event).includes(String(input.eventDay)) ? String(input.eventDay) : undefined;
   const prompt = event && categoriesFor(event).some((c) => c.id === input.promptId) ? String(input.promptId) : null;
   const tags = event && wantsTags ? pickTags(input.tags, tagsFor(event)) : [];
 
@@ -200,7 +206,8 @@ export async function finishPhotoUpload(input: {
     else await supabase.storage.from(BUCKET).remove([ticket.thumb_path]);
   }
 
-  const { error } = await supabase.from("photos").insert({
+  const { data: inserted, error } = await supabase.from("photos").insert({
+    ...(eventDay ? { event_day: eventDay } : {}),
     thumb_path: thumbPath,
     id: photoId,
     event_id: eventId,
@@ -211,13 +218,13 @@ export async function finishPhotoUpload(input: {
     tags,
     guest_hash: ticket.guest_hash,
     by_host: ticket.by_host,
-  });
+  }).select("event_day").maybeSingle<{ event_day: string }>();
   if (error) {
     // e.g. the album closed in between: don't leave the files behind.
     await supabase.storage.from(BUCKET).remove([ticket.storage_path, ...(thumbPath ? [thumbPath] : [])]);
     return { ok: false, error: "Couldn't add the photo. Try again." };
   }
-  return { ok: true };
+  return { ok: true, eventDay: inserted?.event_day ?? null };
 }
 
 async function readHead(url: string): Promise<Uint8Array | null> {
@@ -297,6 +304,29 @@ export async function updatePhotoDetails(input: {
   if (error) return { ok: false, error: "Couldn't update that photo. Try again." };
   if (!data?.length) return { ok: false, error: "You can only edit photos you shared from this phone." };
   return { ok: true, promptId, tags };
+}
+
+/** The host moves a photo to another day of a multi-day event (0019), e.g.
+ * a 00:15 dance-floor photo back to Saturday night. */
+export async function movePhotoToDay(input: {
+  eventId: string;
+  photoId: string;
+  hostToken: string;
+  day: string;
+}): Promise<{ ok: true; day: string } | Failure> {
+  const { eventId, photoId, hostToken, day } = input ?? {};
+  if (!isUuid(eventId) || !isUuid(photoId) || !isDayId(day)) return { ok: false, error: "Couldn't move that photo." };
+  if (!(await isEventHost(eventId, hostToken))) return { ok: false, error: "Only the host can move photos between days." };
+  const event = await getEvent(eventId);
+  if (!event || !eventDays(event).includes(day)) return { ok: false, error: "That day isn't part of the event." };
+  const { data, error } = await createServiceClient()
+    .from("photos")
+    .update({ event_day: day })
+    .eq("id", photoId)
+    .eq("event_id", eventId)
+    .select("id");
+  if (error || !data?.length) return { ok: false, error: "Couldn't move that photo. Try again." };
+  return { ok: true, day };
 }
 
 async function removePhotoRow(id: string, storagePath: string, thumbPath: string | null): Promise<{ ok: true } | Failure> {

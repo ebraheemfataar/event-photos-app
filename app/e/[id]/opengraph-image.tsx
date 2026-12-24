@@ -31,7 +31,7 @@ export default async function Image({ params }: { params: Promise<{ id: string }
   }
 
   const name = open?.name ?? "Snap & Share";
-  const date = formatEventDate(open?.event_date ?? null);
+  const date = formatEventDate(open?.event_date ?? null, open?.event_end_date);
 
   return new ImageResponse(
     (

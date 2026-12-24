@@ -2,7 +2,8 @@
 
 import { randomUUID } from "node:crypto";
 import { createServiceClient } from "@/lib/supabase/server";
-import { isEventHost, isUuid } from "@/lib/data";
+import { getEvent, isEventHost, isUuid } from "@/lib/data";
+import { cleanHiddenDays, eventDays, isDayId } from "@/lib/eventDays";
 import { validateDetails, type DetailsInput, type EventImageKind } from "@/lib/eventDetails";
 import { validateCardText } from "@/lib/cardText";
 import { validateCategories } from "@/lib/categories";
@@ -31,6 +32,20 @@ export async function saveEventDetails(eventId: string, hostToken: string, input
   const checked = validateDetails(input);
   if (!checked.ok) return checked;
   const { error } = await createServiceClient().from("events").update(checked.value).eq("id", eventId);
+  return error ? { ok: false, error: "Couldn't save. Try again." } : { ok: true };
+}
+
+/** Show or hide one day of a multi-day event from guests (0019). Guests
+ * still see their own photos from a hidden day. */
+export async function setDayHidden(eventId: string, hostToken: string, day: string, hidden: boolean): Promise<Result> {
+  if (!isUuid(eventId) || !isDayId(day) || !(await isEventHost(eventId, hostToken))) return NOT_HOST;
+  const event = await getEvent(eventId);
+  if (!event || !eventDays(event).includes(day)) return { ok: false, error: "That day isn't part of the event." };
+  const next = new Set(event.hidden_days ?? []);
+  if (hidden) next.add(day);
+  else next.delete(day);
+  const hidden_days = cleanHiddenDays([...next], eventDays(event));
+  const { error } = await createServiceClient().from("events").update({ hidden_days }).eq("id", eventId);
   return error ? { ok: false, error: "Couldn't save. Try again." } : { ok: true };
 }
 

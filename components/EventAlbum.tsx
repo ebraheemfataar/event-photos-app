@@ -3,7 +3,25 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import type { Event, Photo, PhotoFilter } from "@/lib/types";
+import type { AlbumFacets, Event, Photo, PhotoFilter } from "@/lib/types";
+import { buildDays, dayOf, formatEventDateRange, formatShortRange, formatTimeSA, isSmallHours, liveDay, todayInSA } from "@/lib/eventDays";
+import { photoMatches } from "@/lib/photoFilter";
+import {
+  DayChoiceList,
+  DayEmpty,
+  DayHeader,
+  DayRail,
+  DaysLine,
+  FeedDayBar,
+  FeedDayDivider,
+  GridDayHeading,
+  HiddenDayBanner,
+  JumpToDay,
+  OwnHiddenPhotos,
+} from "@/components/EventDays";
+import { setDayHidden } from "@/lib/eventActions";
+import { fetchOwnHiddenPhotos } from "@/lib/photoActions";
+import { useRouter } from "next/navigation";
 import { formatEventDate, type ValidDetails } from "@/lib/eventDetails";
 import EventCover from "@/components/EventCover";
 import EventInfoSheet from "@/components/EventInfoSheet";
@@ -14,7 +32,7 @@ import type { AddOn, Plan, PlanStatus } from "@/lib/plans";
 import { photoSrc } from "@/lib/photoSrc";
 import { categoriesFor, categoryLookup, type Category } from "@/lib/categories";
 import { tagsFor } from "@/lib/tags";
-import { deleteMyPhoto, removePhotoAsHost, updatePhotoDetails } from "@/lib/uploadActions";
+import { deleteMyPhoto, movePhotoToDay, removePhotoAsHost, updatePhotoDetails } from "@/lib/uploadActions";
 import HashtagChips from "@/components/HashtagChips";
 import PromptChips from "@/components/PromptChips";
 import { forgetMyPhoto, getGuestId, useMyPhotoIds } from "@/lib/guestId";
@@ -91,12 +109,16 @@ export type EventAlbumProps = {
   /** A filtered first page is loading. */
   filtering?: boolean;
   /** Categories with photos and the top hashtags, across the whole album. */
-  facets?: { categories: string[]; tags: string[] };
+  facets?: AlbumFacets;
   /** /demo only: apply edited categories / hashtags to the page. */
   onCategoriesSaved?: (categories: Category[]) => void;
   onHashtagsSaved?: (hashtags: string[]) => void;
   /** Apply a photo's edited category / hashtags to the album state. */
   onPhotoUpdated?: (photoId: string, changes: { prompt_id: string | null; tags: string[] }) => void;
+  /** Host moved a photo to another day (0019). */
+  onPhotoMoved?: (photoId: string, day: string) => void;
+  /** Reload the current photos and counts (after hiding / showing a day). */
+  onReload?: () => void;
 };
 
 type View = "grid" | "feed";
@@ -129,7 +151,10 @@ export default function EventAlbum({
   onCategoriesSaved,
   onHashtagsSaved,
   onPhotoUpdated,
+  onPhotoMoved,
+  onReload,
 }: EventAlbumProps) {
+  const router = useRouter();
   const { id: eventId, name: eventName, is_active: isActive, created_at: createdAt } = event;
   const theme = event.theme ?? DEFAULT_THEME;
   const [view, setView] = useState<View>("grid");
@@ -178,6 +203,14 @@ export default function EventAlbum({
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tabsRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  /** Scroll back to the top of the photos (the Grid / Feed tabs, or on a
+   * multi-day phone layout, where those are hidden, the photos themselves). */
+  function scrollToPhotos() {
+    const tabs = tabsRef.current;
+    const target = tabs && tabs.offsetParent !== null ? tabs : panelRef.current;
+    target?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
 
   const [removeTarget, setRemoveTarget] = useState<Photo | null>(null);
   // Edit a photo's category / hashtags (host: any photo; guest: their own).
@@ -210,7 +243,45 @@ export default function EventAlbum({
   const showEdit = canEdit || (isHost && demo && Boolean(onDemoEdit));
   // Nudge the host to add a cover until they do (guests see the monogram).
   const needsCover = canEdit && !event.cover_path;
-  const eventDate = formatEventDate(event.event_date);
+  const eventDate = formatEventDate(event.event_date, event.event_end_date);
+  // Multi-day events (0018/0019): the days, their names, hidden flags and
+  // today (South African). Guests never see days the host hid.
+  const [today] = useState(() => todayInSA());
+  const allDays = useMemo(() => buildDays(event, today), [event, today]);
+  const days = useMemo(() => (isHost ? allDays : allDays.filter((d) => !d.hidden)), [allDays, isHost]);
+  const multiDay = allDays.length > 0;
+  const todayInfo = liveDay(days);
+  const dayByDate = useMemo(() => new Map(allDays.map((d) => [d.day, d])), [allDays]);
+  const [jumpOpen, setJumpOpen] = useState(false);
+  const [togglingDay, setTogglingDay] = useState(false);
+  // Host: move a photo to another day.
+  const [moveTarget, setMoveTarget] = useState<Photo | null>(null);
+  const [moveDay, setMoveDay] = useState<string | null>(null);
+  const [moving, setMoving] = useState(false);
+  // Guest: their own photos on days the host hid (only they and the host see them).
+  const [ownHidden, setOwnHidden] = useState<Photo[]>([]);
+  const hiddenKey = (event.hidden_days ?? []).join(",");
+  const canHaveOwnHidden = mode === "guest" && !demo && Boolean(hiddenKey);
+  const loadOwnHidden = useMemo(
+    () => async () => {
+      if (!canHaveOwnHidden) return;
+      try {
+        setOwnHidden(await fetchOwnHiddenPhotos(eventId, getGuestId()));
+      } catch {
+        // Shown again on the next visit.
+      }
+    },
+    [canHaveOwnHidden, eventId]
+  );
+  useEffect(() => {
+    // Runs the request after mount (the guest id lives in localStorage).
+    const t = setTimeout(loadOwnHidden, 0);
+    return () => clearTimeout(t);
+  }, [loadOwnHidden]);
+  if (!canHaveOwnHidden && ownHidden.length > 0) setOwnHidden([]);
+  const ownHiddenDays = [...new Set(ownHidden.map((p) => p.event_day))];
+  const ownHiddenDayName = ownHiddenDays.length === 1 ? weekdayName(ownHiddenDays[0]) : "those days";
+  const ownHiddenWhen = ownHiddenDays.length === 1 ? (ownHiddenDays[0] === today ? "today" : weekdayName(ownHiddenDays[0])) : "hidden days";
 
   // "Your albums on this device" (7a): remember albums opened as host.
   useEffect(() => {
@@ -265,13 +336,115 @@ export default function EventAlbum({
     return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([t]) => t);
   }, [facets, photos]);
 
-  const activeCategory = filter && "category" in filter ? filter.category : null;
-  const activeTag = filter && "tag" in filter ? filter.tag : null;
+  // Photos and guests per day (whole album when the server sent facets,
+  // else the loaded photos: /demo).
+  const dayStats = useMemo(() => {
+    if (facets) return facets.days;
+    const out: Record<string, { photos: number; guests: number }> = {};
+    const names = new Map<string, Set<string>>();
+    for (const p of photos) {
+      out[p.event_day] = { photos: (out[p.event_day]?.photos ?? 0) + 1, guests: 0 };
+      const name = p.guest_name?.trim().toLowerCase();
+      if (name) {
+        if (!names.has(p.event_day)) names.set(p.event_day, new Set());
+        names.get(p.event_day)!.add(name);
+      }
+    }
+    for (const [d, s] of names) out[d].guests = s.size;
+    return out;
+  }, [facets, photos]);
+
+  const activeCategory = filter?.category ?? null;
+  const activeTag = filter?.tag ?? null;
+  const activeDay = filter?.day ?? null;
+  const activeDayInfo = activeDay ? dayByDate.get(activeDay) ?? null : null;
+  /** Change the category / hashtag but keep the selected day. */
+  function filterWithin(extra: { category?: string; tag?: string } | null) {
+    const next = { ...(activeDay ? { day: activeDay } : {}), ...(extra ?? {}) };
+    setFilter(Object.keys(next).length ? next : null);
+  }
+  /** Pick a day (null = all days); a category / hashtag filter carries over. */
+  function selectDay(day: string | null) {
+    const next = { ...(filter?.category ? { category: filter.category } : {}), ...(filter?.tag ? { tag: filter.tag } : {}), ...(day ? { day } : {}) };
+    setFilter(Object.keys(next).length ? next : null);
+    // Scrolled past the top of the photos: go back to it.
+    const top = panelRef.current?.getBoundingClientRect().top ?? 0;
+    if (top < 0) scrollToPhotos();
+  }
   const visible = useMemo(() => {
     if (serverFiltered || !filter) return photos;
-    return photos.filter((p) => ("category" in filter ? p.prompt_id === filter.category : p.tags?.includes(filter.tag)));
+    return photos.filter((p) => photoMatches(p, filter));
   }, [photos, filter, serverFiltered]);
-  const filterLabel = activeCategory ? lookupCategory(activeCategory)?.label ?? "this category" : activeTag ? `#${activeTag}` : null;
+  const filterLabel = activeCategory
+    ? lookupCategory(activeCategory)?.label ?? "this category"
+    : activeTag
+      ? `#${activeTag}`
+      : null;
+  // "All days" on a multi-day album: the photos in runs by day.
+  const dayGroups = useMemo(() => {
+    const groups: { day: string; photos: Photo[] }[] = [];
+    for (const p of visible) {
+      const last = groups[groups.length - 1];
+      if (last && last.day === p.event_day) last.photos.push(p);
+      else groups.push({ day: p.event_day, photos: [p] });
+    }
+    return groups;
+  }, [visible]);
+  const grouped = multiDay && !activeDay;
+  // Feed: which day's section is at the top of the screen.
+  const [feedDay, setFeedDay] = useState<string | null>(null);
+  useEffect(() => {
+    if (!multiDay || view !== "feed") return;
+    function onScroll() {
+      let current: string | null = null;
+      document.querySelectorAll<HTMLElement>("[data-day-section]").forEach((el) => {
+        if (el.getBoundingClientRect().top < 140) current = el.dataset.daySection ?? null;
+      });
+      setFeedDay(current);
+    }
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, [multiDay, view, dayGroups]);
+  function jumpToDay(day: string) {
+    const el = document.querySelector<HTMLElement>(`[data-day-section="${day}"]`);
+    if (el && !activeDay) el.scrollIntoView({ behavior: "smooth", block: "start" });
+    else selectDay(day);
+  }
+
+  async function toggleDayHidden(day: string, hidden: boolean) {
+    if (!hostToken || demo) return notify("Hiding days is off in the demo");
+    setTogglingDay(true);
+    const result = await setDayHidden(eventId, hostToken, day, hidden);
+    setTogglingDay(false);
+    if (!result.ok) return notify(result.error);
+    router.refresh();
+    onReload?.();
+    notify(hidden ? "Hidden from guests" : "Guests can see this day now");
+  }
+
+  function startMove(photo: Photo) {
+    setMoveTarget(photo);
+    setMoveDay(photo.event_day);
+  }
+
+  async function saveMove() {
+    const target = moveTarget;
+    if (!target || !moveDay) return;
+    if (moveDay === target.event_day) return setMoveTarget(null);
+    setMoving(true);
+    if (!demo) {
+      const result = await movePhotoToDay({ eventId, photoId: target.id, hostToken: hostToken ?? "", day: moveDay });
+      if (!result.ok) {
+        setMoving(false);
+        return notify(result.error);
+      }
+    }
+    onPhotoMoved?.(target.id, moveDay);
+    setMoving(false);
+    setMoveTarget(null);
+    notify(`Moved to ${dayByDate.get(moveDay)?.label ?? "that day"}`);
+  }
   const freshIds = useMemo(
     () => new Set(photos.filter((p) => !initialPhotoIds.has(p.id)).map((p) => p.id)),
     [photos, initialPhotoIds]
@@ -377,7 +550,7 @@ export default function EventAlbum({
 
   function showView(next: View) {
     setView(next);
-    tabsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    scrollToPhotos();
   }
 
   function goToInvite() {
@@ -512,6 +685,40 @@ export default function EventAlbum({
             </span>
           </SideItem>
         )}
+        {multiDay && (
+          <div className="no-scrollbar mt-5 flex min-h-0 flex-col gap-0.5 overflow-y-auto">
+            <p className="mono px-3 pb-1.5 text-[11px] text-ink-3">Days</p>
+            <button
+              type="button"
+              aria-pressed={!activeDay}
+              onClick={() => selectDay(null)}
+              className={`flex h-11 shrink-0 items-center justify-between rounded-xl px-3 text-left text-[15px] font-semibold transition-colors hover:bg-surface-3 ${!activeDay ? "bg-surface-2" : ""}`}
+            >
+              All days <span className="text-[14px] font-normal text-ink-3">{photoTotal.toLocaleString("en-GB")}</span>
+            </button>
+            {days.map((d) => (
+              <button
+                key={d.day}
+                type="button"
+                aria-pressed={activeDay === d.day}
+                onClick={() => selectDay(d.day)}
+                className={`shrink-0 rounded-xl px-3 py-2 text-left transition-colors hover:bg-surface-3 ${activeDay === d.day ? "bg-surface-2" : ""}`}
+              >
+                <span className={`mono flex items-center gap-1.5 text-[10px] ${d.status === "today" ? "text-accent" : "text-ink-3"}`}>
+                  {d.status === "today" && <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-accent" />}
+                  Day {d.index} · {formatDayChipShort(d.day)}
+                  {d.hidden && <span className="text-warn-ink">· hidden</span>}
+                </span>
+                <span className={`block truncate text-[15px] font-semibold ${d.status === "future" ? "text-ink-3" : ""}`}>{d.label}</span>
+                <span className="block text-[13px] text-ink-3">
+                  {d.status === "future" && !(dayStats[d.day]?.photos ?? 0) && d.relative
+                    ? d.relative.charAt(0).toUpperCase() + d.relative.slice(1)
+                    : `${(dayStats[d.day]?.photos ?? 0).toLocaleString("en-GB")} photos`}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
         <span className="flex-1" />
         <ThemeToggle variant="nav" />
         <Link
@@ -578,7 +785,11 @@ export default function EventAlbum({
               </dl>
             </div>
             <h1 className="event-title mt-3">{eventName}</h1>
-            <p className="mt-0.5 text-sm leading-snug text-ink-2">{subtitle}</p>
+            {multiDay ? (
+              <DaysLine days={days} totalDays={allDays.length} rangeLabel={formatShortRange(allDays[0].day, allDays[allDays.length - 1].day)} onItinerary={() => setInfoOpen(true)} />
+            ) : (
+              <p className="mt-0.5 text-sm leading-snug text-ink-2">{subtitle}</p>
+            )}
             {actions && <div className="mt-3 flex gap-1.5">{actions}</div>}
           </section>
 
@@ -605,7 +816,17 @@ export default function EventAlbum({
                 </div>
               </dl>
               <div className="event-title mt-4">{eventName}</div>
-              <p className="mt-0.5 text-[15px] leading-normal text-ink-2">{subtitle}</p>
+              {multiDay ? (
+                <DaysLine
+                  days={days}
+                  totalDays={allDays.length}
+                  rangeLabel={formatEventDateRange(allDays[0].day, allDays[allDays.length - 1].day) ?? ""}
+                  onItinerary={() => setInfoOpen(true)}
+                  long
+                />
+              ) : (
+                <p className="mt-0.5 text-[15px] leading-normal text-ink-2">{subtitle}</p>
+              )}
             </div>
           </section>
 
@@ -659,18 +880,33 @@ export default function EventAlbum({
             </section>
           )}
 
+          {/* Multi-day: the day rail, sticky while scrolling (phones; the
+              desktop lists days in the sidebar). */}
+          {multiDay && (
+            <div className={`mt-3 border-b border-line py-2.5 lg:hidden ${view === "grid" ? "glass sticky top-0 z-20 bg-glass" : ""}`}>
+              <DayRail
+                days={days}
+                stats={dayStats}
+                total={photoTotal}
+                active={activeDay}
+                onSelect={selectDay}
+                onJump={() => setJumpOpen(true)}
+              />
+            </div>
+          )}
+
           {usedCategories.length > 0 && (
             <nav
               aria-label="Filter by category"
-              className="no-scrollbar mt-4 flex gap-3 overflow-x-auto px-3.5 py-1 lg:mt-10 lg:gap-8 lg:px-4"
+              className={`no-scrollbar flex gap-3 overflow-x-auto px-3.5 py-1 lg:gap-8 lg:px-4 ${multiDay ? "mt-3 items-start lg:mt-8 lg:gap-4" : "mt-4 lg:mt-10"}`}
             >
               <Highlight
                 label="All"
                 emoji="✦"
                 bg="var(--btn)"
                 color="var(--btn-ink)"
-                pressed={filter === null}
-                onClick={() => setFilter(null)}
+                pressed={!activeCategory && !activeTag}
+                onClick={() => filterWithin(null)}
               />
               {usedCategories.map((c) => (
                 <Highlight
@@ -680,20 +916,39 @@ export default function EventAlbum({
                   emoji={c.emoji}
                   bg={`var(--prompt-bg, ${promptSwatch(c.id).bg})`}
                   pressed={activeCategory === c.id}
-                  onClick={() => setFilter(activeCategory === c.id ? null : { category: c.id })}
+                  onClick={() => filterWithin(activeCategory === c.id ? null : { category: c.id })}
                 />
               ))}
+              {/* Multi-day: hashtags share the row, after a divider. */}
+              {multiDay && (tagChips.length > 0 || activeTag) && (
+                <>
+                  <span aria-hidden="true" className="mx-1 mt-3 h-10 w-px shrink-0 bg-line-strong" />
+                  {[...(activeTag && !tagChips.includes(activeTag) ? [activeTag] : []), ...tagChips].map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      aria-pressed={activeTag === t}
+                      onClick={() => filterWithin(activeTag === t ? null : { tag: t })}
+                      className={`mt-3.5 flex h-9 shrink-0 items-center rounded-full border px-3.5 text-[13px] font-semibold transition-colors ${
+                        activeTag === t ? "border-btn bg-btn text-btn-ink" : "border-line-strong bg-surface text-ink-2 hover:bg-surface-3"
+                      }`}
+                    >
+                      #{t}
+                    </button>
+                  ))}
+                </>
+              )}
             </nav>
           )}
 
-          {(tagChips.length > 0 || activeTag) && (
+          {!multiDay && (tagChips.length > 0 || activeTag) && (
             <nav aria-label="Filter by hashtag" className="no-scrollbar mt-3 flex gap-1.5 overflow-x-auto px-3.5 pb-1 lg:justify-center lg:px-4">
               {[...(activeTag && !tagChips.includes(activeTag) ? [activeTag] : []), ...tagChips].map((t) => (
                 <button
                   key={t}
                   type="button"
                   aria-pressed={activeTag === t}
-                  onClick={() => setFilter(activeTag === t ? null : { tag: t })}
+                  onClick={() => filterWithin(activeTag === t ? null : { tag: t })}
                   className={`flex h-9 shrink-0 items-center rounded-full border px-3.5 text-[13px] font-semibold transition-colors ${
                     activeTag === t ? "border-btn bg-btn text-btn-ink" : "border-line-strong bg-surface text-ink-2 hover:bg-surface-3"
                   }`}
@@ -708,7 +963,9 @@ export default function EventAlbum({
             ref={tabsRef}
             role="tablist"
             aria-label="Album view"
-            className="mt-3 grid scroll-mt-2 grid-cols-2 border-b border-line lg:mt-9 lg:flex lg:justify-center lg:gap-14 lg:border-b-0 lg:border-t"
+            className={`mt-3 grid grid-cols-2 border-b border-line lg:mt-9 lg:flex lg:justify-center lg:gap-14 lg:border-b-0 lg:border-t ${
+              multiDay ? "scroll-mt-28 max-lg:hidden" : "scroll-mt-2"
+            }`}
           >
             <TabButton active={view === "grid"} onClick={() => setView("grid")} icon={<GridIcon size={22} className="lg:h-[13px] lg:w-[13px]" />}>
               Grid
@@ -719,11 +976,29 @@ export default function EventAlbum({
           </div>
 
           <div
+            ref={panelRef}
             role="tabpanel"
             aria-label={view === "grid" ? "Grid" : "Feed"}
             aria-busy={filtering}
-            className={`transition-opacity ${filtering ? "opacity-50" : ""}`}
+            className={`scroll-mt-28 transition-opacity ${filtering ? "opacity-50" : ""}`}
           >
+            {multiDay && view === "feed" && !activeDay && visible.length > 0 && (
+              <FeedDayBar days={days} current={dayByDate.get(feedDay ?? dayGroups[0]?.day ?? "") ?? null} onJump={jumpToDay} />
+            )}
+            {activeDayInfo && isHost && activeDayInfo.hidden && (
+              <HiddenDayBanner info={activeDayInfo} busy={togglingDay} onShow={() => toggleDayHidden(activeDayInfo.day, false)} />
+            )}
+            {activeDayInfo && (
+              <DayHeader info={activeDayInfo} stat={dayStats[activeDayInfo.day]} isHost={isHost} onAll={() => selectDay(null)} />
+            )}
+            {!activeDay && ownHidden.length > 0 && (
+              <OwnHiddenPhotos
+                photos={ownHidden}
+                when={ownHiddenWhen}
+                dayName={ownHiddenDayName}
+                onOpen={(p) => window.open(photoSrc(p), "_blank", "noopener")}
+              />
+            )}
             {filter && filterLabel && (
               <div className="flex items-center justify-between gap-3 px-3.5 pb-2 pt-3 lg:px-0">
                 <p className="min-w-0 truncate text-sm text-ink-2">
@@ -734,16 +1009,62 @@ export default function EventAlbum({
                 </button>
               </div>
             )}
-            {photos.length === 0 && !filter ? (
+            {photos.length === 0 && !filter && filtering ? (
+              <p className="flex justify-center px-8 py-14 text-ink-3">
+                <Spinner size={18} />
+              </p>
+            ) : photos.length === 0 && !filter && !(multiDay && ownHidden.length > 0) ? (
               <EmptyState
                 mode={mode}
                 onAdd={openUpload}
                 onInvite={goToInvite}
               />
-            ) : visible.length === 0 && filter ? (
+            ) : visible.length === 0 && activeDayInfo && !filterLabel && !filtering ? (
+              <DayEmpty
+                info={activeDayInfo}
+                today={todayInfo}
+                canUpload={canUpload && isActive}
+                onToday={() => selectDay(todayInfo?.day ?? null)}
+                onAdd={openUpload}
+              />
+            ) : visible.length === 0 && multiDay && !filter ? null : visible.length === 0 && filter ? (
               <p className="px-8 py-14 text-center text-[15px] text-ink-2">
-                {filtering ? "Loading…" : <>No photos in {filterLabel} yet.</>}
+                {filtering ? "Loading…" : activeDay ? <>No photos from {filterLabel} yet.</> : <>No photos in {filterLabel} yet.</>}
               </p>
+            ) : grouped && view === "grid" ? (
+              dayGroups.map((g, gi) => (
+                <section key={`${g.day}-${gi}`} aria-label={dayByDate.get(g.day)?.label ?? g.day}>
+                  <GridDayHeading info={dayByDate.get(g.day) ?? null} day={g.day} stat={dayStats[g.day]} />
+                  <GridView
+                    photos={g.photos}
+                    freshIds={freshIds}
+                    onOpen={(i) => setOpenId(g.photos[i].id)}
+                    onAdd={gi === dayGroups.length - 1 ? addAtEnd : undefined}
+                    lookupCategory={lookupCategory}
+                  />
+                </section>
+              ))
+            ) : grouped && view === "feed" ? (
+              dayGroups.map((g, gi) => (
+                <section key={`${g.day}-${gi}`} aria-label={dayByDate.get(g.day)?.label ?? g.day} className="mx-auto max-w-[470px]">
+                  <FeedDayDivider info={dayByDate.get(g.day) ?? null} day={g.day} stat={dayStats[g.day]} photos={g.photos} />
+                  <FeedView
+                    photos={g.photos}
+                    freshIds={freshIds}
+                    onOpen={(i) => setOpenId(g.photos[i].id)}
+                    onAdd={gi === dayGroups.length - 1 ? addAtEnd : undefined}
+                    onRemove={removeEnabled ? setRemoveTarget : undefined}
+                    onEdit={removeEnabled && onPhotoUpdated ? startEdit : undefined}
+                    canRemove={canRemovePhoto}
+                    lookupCategory={lookupCategory}
+                    showTime
+                    onTag={(tag) => {
+                      filterWithin({ tag });
+                      scrollToPhotos();
+                    }}
+                  />
+                </section>
+              ))
             ) : view === "grid" ? (
               <GridView
                 photos={visible}
@@ -762,9 +1083,10 @@ export default function EventAlbum({
                 onEdit={removeEnabled && onPhotoUpdated ? startEdit : undefined}
                 canRemove={canRemovePhoto}
                 lookupCategory={lookupCategory}
+                showTime={multiDay}
                 onTag={(tag) => {
-                  setFilter({ tag });
-                  tabsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                  filterWithin({ tag });
+                  scrollToPhotos();
                 }}
               />
             )}
@@ -890,8 +1212,16 @@ export default function EventAlbum({
               defaultName={isHost ? "Host" : undefined}
               hostToken={isHost && !demo ? hostToken : undefined}
               onStatusChange={setUploadStatus}
-              onUploaded={(n) => {
+              dayChoices={isHost && multiDay ? allDays : undefined}
+              defaultDay={activeDay ?? todayInfo?.day ?? allDays[0]?.day ?? null}
+              onUploaded={(n, landed) => {
                 setUploadOpen(false);
+                const hiddenDay = mode === "guest" ? landed.map((d) => dayByDate.get(d)).find((d) => d?.hidden) : undefined;
+                if (hiddenDay) {
+                  notify(`${n === 1 ? "1 photo" : `${n} photos`} added. ${weekdayName(hiddenDay.day)} is private for now; the host will share it later.`);
+                  loadOwnHidden();
+                  return;
+                }
                 notify(n === 1 ? "Shared to the album" : `${n} photos shared to the album`);
                 // New photos land at the top (newest first). If the uploader is
                 // further down (e.g. used the "Add a photo" tile at the end),
@@ -938,6 +1268,12 @@ export default function EventAlbum({
 
       <EventInfoSheet
         event={event}
+        days={days}
+        dayStats={dayStats}
+        onPickDay={(d) => {
+          setInfoOpen(false);
+          selectDay(d);
+        }}
         open={infoOpen}
         onClose={() => setInfoOpen(false)}
         onEdit={
@@ -961,6 +1297,7 @@ export default function EventAlbum({
           onCategoriesSaved={onCategoriesSaved}
           hashtags={hashtags}
           onHashtagsSaved={onHashtagsSaved}
+          dayStats={dayStats}
         />
       )}
 
@@ -976,13 +1313,50 @@ export default function EventAlbum({
           removeLabel={(p) => (canRemove ? "Remove photo" : isMine(p) ? "Delete my photo" : "Remove photo")}
           paused={removeTarget !== null || editTarget !== null}
           lookupCategory={lookupCategory}
+          days={multiDay ? days : undefined}
+          onMove={canRemove && multiDay ? startMove : undefined}
           onTag={(tag) => {
             setOpenId(null);
-            setFilter({ tag });
-            tabsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+            filterWithin({ tag });
+            scrollToPhotos();
           }}
         />
       )}
+
+      {/* Host: move a photo to another day; after the viewer so it sits on top. */}
+      <Sheet open={moveTarget !== null} onClose={() => !moving && setMoveTarget(null)} title="Move to another day">
+        {moveTarget && (
+          <div className="flex flex-col gap-4">
+            <p className="text-[14px] text-ink-2">
+              Added at {formatTimeOf(moveTarget.created_at)} on {weekdayName(dayOfTimestamp(moveTarget.created_at))}.
+              {isSmallHours(moveTarget.created_at) && ` Still part of ${weekdayName(previousDay(dayOfTimestamp(moveTarget.created_at)))} night?`}
+            </p>
+            <DayChoiceList days={allDays} value={moveDay} onChange={setMoveDay} current={moveTarget.event_day} />
+            <button
+              type="button"
+              onClick={saveMove}
+              disabled={moving || !moveDay}
+              aria-busy={moving}
+              className="flex h-14 items-center justify-center gap-2.5 rounded-full bg-btn text-base font-semibold text-btn-ink transition-opacity hover:opacity-90 disabled:opacity-60"
+            >
+              {moving && <Spinner />}
+              {moving ? "Moving…" : `Move to ${dayByDate.get(moveDay ?? "")?.label ?? "this day"}`}
+            </button>
+          </div>
+        )}
+      </Sheet>
+
+      {/* 8–14 day events: jump to a day. */}
+      <Sheet open={jumpOpen} onClose={() => setJumpOpen(false)} title="Jump to a day">
+        <JumpToDay
+          days={days}
+          active={activeDay}
+          onPick={(d) => {
+            setJumpOpen(false);
+            selectDay(d);
+          }}
+        />
+      </Sheet>
 
       {/* Edit a photo's category / hashtags; after the viewer so it sits on top. */}
       <Sheet
@@ -1076,6 +1450,31 @@ export default function EventAlbum({
       </div>
     </div>
   );
+}
+
+/** "Friday" */
+function weekdayName(day: string): string {
+  return ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][new Date(`${day}T00:00:00Z`).getUTCDay()];
+}
+
+/** "Fri 11" */
+function formatDayChipShort(day: string): string {
+  const d = new Date(`${day}T00:00:00Z`);
+  return `${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d.getUTCDay()]} ${d.getUTCDate()}`;
+}
+
+function previousDay(day: string): string {
+  const d = new Date(`${day}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().slice(0, 10);
+}
+
+function dayOfTimestamp(ts: string): string {
+  return dayOf(ts) ?? ts.slice(0, 10);
+}
+
+function formatTimeOf(ts: string): string {
+  return formatTimeSA(ts) ?? "";
 }
 
 function Stat({ label, children }: { label: string; children: ReactNode }) {

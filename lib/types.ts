@@ -13,6 +13,12 @@ export type Event = {
   // Event details (0008_event_details.sql)
   theme: ThemeId;
   event_date: string | null; // YYYY-MM-DD
+  /** Last day of a multi-day event (0018); null = one day. */
+  event_end_date: string | null;
+  /** Day names keyed by date, {"2026-12-11": "Welcome drinks"} (0019). */
+  day_names: Record<string, string> | null;
+  /** Days the host hid from guests (0019). */
+  hidden_days: string[];
   note: string | null;
   cover_path: string | null;
   poster_path: string | null;
@@ -32,8 +38,16 @@ export type Event = {
   hashtags: string[] | null;
 };
 
-/** Narrow the album by one category (photos.prompt_id) or one hashtag. */
-export type PhotoFilter = { category: string } | { tag: string } | null;
+/** Narrow the album: one day of a multi-day event (photos.event_day, 0019),
+ * and/or one category (photos.prompt_id) or one hashtag. null = everything. */
+export type PhotoFilter = { day?: string; category?: string; tag?: string } | null;
+
+/** What the album holds as a whole, for the filter rows: categories with
+ * photos, the most used hashtags, and the days (South African) with photos. */
+export type AlbumFacets = { categories: string[]; tags: string[]; days: Record<string, DayStat> };
+
+/** Photos and distinct guest names on one day. */
+export type DayStat = { photos: number; guests: number };
 
 export type EventLink = { label: string; url: string };
 
@@ -50,4 +64,9 @@ export type Photo = {
   /** Small grid copy (0014); null for older uploads and GIFs. */
   thumb_path: string | null;
   created_at: string;
+  /** The event day it belongs to (YYYY-MM-DD, SA time unless the host moved it; 0019). */
+  event_day: string;
+  /** Set only for viewers allowed to see a photo on a hidden day: its
+   * private address key (lib/privatePhoto.ts). */
+  private_key?: string;
 };

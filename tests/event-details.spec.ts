@@ -105,8 +105,11 @@ test.describe("end-to-end", () => {
     await page.goto(ev.hostUrl);
     await page.getByRole("button", { name: "Edit event" }).first().click();
     const sheet = page.getByRole("dialog", { name: "Edit event" });
+    // Nothing to save until something changes.
+    await expect(sheet.getByRole("button", { name: "Save changes" })).toBeDisabled();
     await sheet.getByRole("radio", { name: /Corporate/ }).click();
-    await sheet.getByRole("button", { name: "Save details" }).click();
+    await expect(sheet.getByRole("button", { name: "Save changes" })).toBeEnabled();
+    await sheet.getByRole("button", { name: "Save changes" }).click();
     await expect(page.getByText("Event details saved")).toBeVisible();
     const { url, serviceKey } = localEnv();
     const { data } = await createClient(url, serviceKey).from("events").select("event_type").eq("id", ev.id).single();
@@ -178,13 +181,13 @@ test.describe("end-to-end", () => {
 
     for (const bad of ["javascript:alert(1)", "http://example.com"]) {
       await sheet.getByLabel("Link 1 address").fill(bad);
-      await sheet.getByRole("button", { name: "Save details" }).click();
+      await sheet.getByRole("button", { name: "Save changes" }).click();
       await expect(sheet.getByRole("alert")).toContainText("needs a web address starting with https://");
     }
 
     await sheet.getByLabel("Link 1 address").fill("example.com/playlist");
     await sheet.getByRole("radio", { name: /Rosé/ }).click();
-    await sheet.getByRole("button", { name: "Save details" }).click();
+    await sheet.getByRole("button", { name: "Save changes" }).click();
     await expect(host.getByText("Event details saved")).toBeVisible();
     await expect(host.locator("[data-theme]").first()).toHaveAttribute("data-theme", "blush");
 
@@ -289,7 +292,7 @@ test.describe("end-to-end", () => {
     const sheet = page.getByRole("dialog", { name: "Edit event" });
     await expect(sheet.getByText(/this page only/)).toBeVisible();
     await sheet.getByLabel("Event name").fill("Demo rename");
-    await sheet.getByRole("button", { name: "Save details" }).click();
+    await sheet.getByRole("button", { name: "Save changes" }).click();
     await expect(page.getByText("Saved on this page only (demo)")).toBeVisible();
     await expect(page.getByRole("heading", { name: "Demo rename" })).toBeVisible();
   });

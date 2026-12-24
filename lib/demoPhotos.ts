@@ -1,5 +1,6 @@
 import type { Event, Photo } from "@/lib/types";
 import type { AddOn, Plan } from "@/lib/plans";
+import { dayOf } from "@/lib/eventDays";
 
 // Mock album for /demo and the landing page. Photos are from Unsplash
 // (free to use under the Unsplash License). Every URL shares one query string
@@ -23,6 +24,9 @@ export function demoEvent(createdAt: string): Event {
     created_at: createdAt,
     theme: "classic",
     event_date: "2026-11-14",
+    event_end_date: null,
+    day_names: null,
+    hidden_days: [],
     note: "Snap the speeches, the dance floor and anything that makes you smile. 📸",
     cover_path: unsplash("1606216794074-735e91aa2c92"),
     poster_path: unsplash("1519741497674-611481863552"),
@@ -106,5 +110,6 @@ export function demoPhotos(now = Date.now()): Photo[] {
     tags: DEMO_TAGS[i] ?? [],
     thumb_path: null,
     created_at: new Date(now - minutesAgo * 60_000).toISOString(),
+    event_day: dayOf(new Date(now - minutesAgo * 60_000).toISOString())!,
   }));
 }

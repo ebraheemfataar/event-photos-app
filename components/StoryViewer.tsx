@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import type { Photo } from "@/lib/types";
 import type { Category } from "@/lib/categories";
 import { photoSrc } from "@/lib/photoSrc";
 import { avatarSwatch, initialOf, timeAgo } from "@/lib/display";
-import { ChevronLeftIcon, ChevronRightIcon, CloseIcon, PencilIcon, TrashIcon } from "@/components/icons";
+import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ClockIcon, CloseIcon, MoveIcon, PencilIcon, TrashIcon } from "@/components/icons";
+import { formatTimeSA, type DayInfo } from "@/lib/eventDays";
 
 const MAX_SEGMENTS = 20;
 
@@ -23,7 +24,14 @@ export default function StoryViewer({
   lookupCategory,
   onEdit,
   onTag,
+  days,
+  onMove,
 }: {
+  /** Multi-day events: the event's days, for day segments, the day menu and
+   * "Day 2 · The big day · 21:40" (0019). */
+  days?: DayInfo[];
+  /** Host: move the photo to another day. */
+  onMove?: (photo: Photo) => void;
   /** Tapping a hashtag closes the viewer and filters the album by it. */
   onTag?: (tag: string) => void;
   /** Shows an edit (category / hashtags) button where removing is allowed:
@@ -55,6 +63,24 @@ export default function StoryViewer({
 
   const photo = photos[index];
   const total = photos.length;
+  const [dayMenu, setDayMenu] = useState(false);
+  // Per day: how many of the listed photos are on it.
+  const dayCounts = useMemo(() => {
+    const m = new Map<string, number>();
+    photos.forEach((p) => m.set(p.event_day, (m.get(p.event_day) ?? 0) + 1));
+    return m;
+  }, [photos]);
+  const multiDay = Boolean(days && days.length > 0);
+  const dayInfo = multiDay && photo ? days!.find((d) => d.day === photo.event_day) ?? null : null;
+  // Position within its day, counted from that day's first photo (the list
+  // is newest first).
+  const posInDay = useMemo(() => {
+    if (!photo) return 0;
+    let later = 0;
+    for (let i = index + 1; i < photos.length; i++) if (photos[i].event_day === photo.event_day) later++;
+    return later + 1;
+  }, [photos, index, photo]);
+  const dayTotal = photo ? dayCounts.get(photo.event_day) ?? 0 : 0;
   const hasPrev = index > 0;
   const hasNext = index < total - 1;
 
@@ -100,6 +126,7 @@ export default function StoryViewer({
   const avatar = avatarSwatch(photo.guest_name);
   const name = photo.guest_name || "Guest";
   const segmented = total <= MAX_SEGMENTS;
+  const time = formatTimeSA(photo.created_at);
 
   function handleTap(e: React.MouseEvent<HTMLDivElement>) {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -154,6 +181,30 @@ export default function StoryViewer({
 
           <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-36 bg-gradient-to-b from-black/45 to-transparent" />
 
+          {multiDay && dayInfo ? (
+            <div
+              role="progressbar"
+              aria-label={`Day ${dayInfo.index}, photo ${posInDay} of ${dayTotal}`}
+              aria-valuenow={posInDay}
+              aria-valuemin={1}
+              aria-valuemax={dayTotal}
+              className="pointer-events-none absolute inset-x-2.5 top-3 flex gap-1"
+            >
+              {days!.map((d) => {
+                const fill = d.day < dayInfo.day ? 100 : d.day === dayInfo.day ? (posInDay / Math.max(dayTotal, 1)) * 100 : 0;
+                return (
+                  <span key={d.day} className="min-w-0 flex-1">
+                    <span className="block h-[3px] overflow-hidden rounded-sm bg-white/35">
+                      <span className="block h-full bg-white" style={{ width: `${fill}%` }} />
+                    </span>
+                    <span className={`mono mt-1 block truncate text-[9px] ${d.day === dayInfo.day ? "text-white" : "text-white/55"}`}>
+                      D{d.index} · {d.label}
+                    </span>
+                  </span>
+                );
+              })}
+            </div>
+          ) : (
           <div
             role="progressbar"
             aria-label={`Photo ${index + 1} of ${total}`}
@@ -172,6 +223,48 @@ export default function StoryViewer({
               </span>
             )}
           </div>
+          )}
+
+          {multiDay && dayInfo && (
+            <div className="absolute left-3 top-9 z-20">
+              <button
+                type="button"
+                onClick={() => setDayMenu((v) => !v)}
+                aria-expanded={dayMenu}
+                aria-label={`Day ${dayInfo.index}, ${dayInfo.label}. Jump to another day`}
+                className="flex h-10 items-center gap-1.5 rounded-full bg-white/15 px-3.5 text-[14px] font-semibold text-white backdrop-blur-md hover:bg-white/25"
+              >
+                Day {dayInfo.index} · {dayInfo.label}
+                <ChevronDownIcon size={16} />
+              </button>
+              {dayMenu && (
+                <ul className="mt-2 w-[240px] overflow-hidden rounded-2xl bg-[#1c1c1f] py-1 text-white shadow-2">
+                  {days!.map((d) => {
+                    const first = photos.findIndex((p) => p.event_day === d.day);
+                    return (
+                      <li key={d.day}>
+                        <button
+                          type="button"
+                          disabled={first < 0}
+                          onClick={() => {
+                            setDayMenu(false);
+                            if (first >= 0) onIndexChange(first);
+                          }}
+                          className="flex min-h-11 w-full items-center justify-between gap-2 px-4 text-left text-[14px] hover:bg-white/10 disabled:text-white/35"
+                        >
+                          <span className="truncate">
+                            <span className="mono mr-1.5 text-[10px] text-white/60">D{d.index}</span>
+                            {d.label}
+                          </span>
+                          <span className="mono text-[10px] text-white/60">{dayCounts.get(d.day) ?? 0}</span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          )}
 
           <button
             ref={closeRef}
@@ -196,10 +289,21 @@ export default function StoryViewer({
                 {initialOf(photo.guest_name)}
               </span>
               <span className="truncate text-[15px] font-bold">{name}</span>
-              <span className="shrink-0 text-[13px] text-white/75" suppressHydrationWarning>
-                · {timeAgo(photo.created_at)}
-              </span>
+              {!dayInfo && (
+                <span className="shrink-0 text-[13px] text-white/75" suppressHydrationWarning>
+                  · {timeAgo(photo.created_at)}
+                </span>
+              )}
             </div>
+            {dayInfo && (
+              <span className="flex h-8 w-fit max-w-full items-center gap-1.5 rounded-full bg-white/15 px-3 text-[13px] font-semibold backdrop-blur-md [text-shadow:none]">
+                <ClockIcon size={14} className="shrink-0" />
+                <span className="truncate">
+                  Day {dayInfo.index} · {dayInfo.label}
+                  {time ? ` · ${time}` : ""}
+                </span>
+              </span>
+            )}
             {prompt && (
               <p className="text-[15px] font-semibold">
                 <span aria-hidden="true">{prompt.emoji}</span> {prompt.label}
@@ -227,6 +331,11 @@ export default function StoryViewer({
                   <PencilIcon size={20} />
                 </RailButton>
               )}
+              {onMove && multiDay && (
+                <RailButton label="Move" ariaLabel="Move to another day" onClick={() => onMove(photo)}>
+                  <MoveIcon size={20} />
+                </RailButton>
+              )}
               {onRemove && (
                 <RailButton label="Delete" ariaLabel={removeLabel(photo)} onClick={() => onRemove(photo)}>
                   <TrashIcon size={20} />
@@ -247,7 +356,7 @@ export default function StoryViewer({
             <ChevronLeftIcon size={18} />
           </button>
           <span className="mono text-[11px] text-white/70">
-            {index + 1} / {total}
+            {dayInfo ? `${posInDay} of ${dayTotal} · Day ${dayInfo.index}` : `${index + 1} / ${total}`}
           </span>
           <button
             type="button"

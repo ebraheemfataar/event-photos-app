@@ -15,6 +15,7 @@ import HashtagEditor from "@/components/HashtagEditor";
 import { starterCategories, validateCategories, type Category } from "@/lib/categories";
 import CategoryEditor from "@/components/CategoryEditor";
 import EventTypePicker from "@/components/EventTypePicker";
+import EventDatesField from "@/components/EventDatesField";
 import type { EventTypeId } from "@/lib/eventTypes";
 import type { ThemeId } from "@/lib/themes";
 import Sheet from "@/components/Sheet";
@@ -43,7 +44,10 @@ export default function EditEventSheet({
   onCategoriesSaved,
   hashtags: initialHashtags,
   onHashtagsSaved,
+  dayStats = {},
 }: {
+  /** Photos per day, to explain where a one-day album's photos go (0019). */
+  dayStats?: Record<string, { photos: number }>;
   event: Event;
   hostToken?: string;
   onDemoSave?: (details: ValidDetails) => void;
@@ -62,6 +66,9 @@ export default function EditEventSheet({
   const router = useRouter();
   const [name, setName] = useState(event.name);
   const [eventDate, setEventDate] = useState(event.event_date ?? "");
+  const [eventEndDate, setEventEndDate] = useState(event.event_end_date ?? "");
+  const [dayNames, setDayNames] = useState<Record<string, string>>(event.day_names ?? {});
+  const [hiddenDays, setHiddenDays] = useState<string[]>(event.hidden_days ?? []);
   const [eventType, setEventType] = useState<EventTypeId | "">(event.event_type ?? "");
   const [note, setNote] = useState(event.note ?? "");
   const [theme, setTheme] = useState<ThemeId>(event.theme);
@@ -72,6 +79,11 @@ export default function EditEventSheet({
   const categoriesChanged = JSON.stringify(categories) !== JSON.stringify(initialCategories);
   const [hashtags, setHashtags] = useState<string[]>(initialHashtags);
   const hashtagsChanged = JSON.stringify(hashtags) !== JSON.stringify(initialHashtags);
+  // "Save changes" stays dimmed until something differs from what was open.
+  // (Cover and poster save as soon as they're picked, so they don't count.)
+  const snapshot = JSON.stringify({ name, eventDate, eventEndDate, dayNames, hiddenDays, eventType, note, theme, links });
+  const [initialSnapshot] = useState(snapshot);
+  const changed = snapshot !== initialSnapshot || categoriesChanged || hashtagsChanged;
   const [saving, setSaving] = useState(false);
   const [busyImage, setBusyImage] = useState<EventImageKind | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -82,7 +94,7 @@ export default function EditEventSheet({
 
   async function save() {
     setError(null);
-    const input = { name, theme, eventDate, note, links, eventType };
+    const input = { name, theme, eventDate, eventEndDate, dayNames, hiddenDays, note, links, eventType };
     const checked = validateDetails(input);
     if (!checked.ok) return setError(checked.error);
     const checkedCategories = validateCategories(categories);
@@ -148,7 +160,30 @@ export default function EditEventSheet({
   const poster = eventImageSrc(event, "poster");
 
   return (
-    <Sheet open onClose={onClose} title="Edit event">
+    <Sheet
+      open
+      onClose={onClose}
+      title="Edit event"
+      footer={
+        <>
+          {error && (
+            <p role="alert" className="mb-3 rounded-[14px] bg-danger-bg px-3 py-2.5 text-[13px] text-danger">
+              {error}
+            </p>
+          )}
+          <button
+            type="button"
+            onClick={save}
+            disabled={!changed || saving || busyImage !== null || cropFile !== null}
+            aria-busy={saving}
+            className={`flex h-14 w-full items-center justify-center gap-2.5 rounded-full bg-btn text-base font-semibold text-btn-ink transition-opacity hover:opacity-90 ${saving ? "cursor-progress" : "disabled:opacity-50"}`}
+          >
+            {saving && <Spinner />}
+            {saving ? "Saving…" : "Save changes"}
+          </button>
+        </>
+      }
+    >
       <div className="flex flex-col gap-6 pb-1">
         {demo && (
           <p className="rounded-[14px] bg-surface-3 px-3 py-2.5 text-[13px] text-ink-2">
@@ -243,12 +278,18 @@ export default function EditEventSheet({
           />
         </section>
 
-        <label className="flex flex-col gap-[7px]">
-          <span className="text-sm font-medium">
-            Date <span className="text-ink-3">· optional</span>
-          </span>
-          <input className={FIELD} type="date" value={eventDate} onChange={(e) => setEventDate(e.target.value)} />
-        </label>
+        <EventDatesField
+          start={eventDate}
+          end={eventEndDate}
+          onStart={setEventDate}
+          onEnd={setEventEndDate}
+          names={dayNames}
+          onNames={setDayNames}
+          hidden={hiddenDays}
+          onHidden={setHiddenDays}
+          eventType={eventType || event.event_type}
+          original={{ start: event.event_date, end: event.event_end_date, photos: event.event_date ? dayStats[event.event_date]?.photos ?? 0 : 0 }}
+        />
 
         <label className="flex flex-col gap-[7px]">
           <span className="flex justify-between text-sm font-medium">
@@ -340,23 +381,6 @@ export default function EditEventSheet({
             <ThemePicker value={theme} onChange={setTheme} />
           </div>
         </section>
-
-        {error && (
-          <p role="alert" className="rounded-[14px] bg-danger-bg px-3 py-2.5 text-[13px] text-danger">
-            {error}
-          </p>
-        )}
-
-        <button
-          type="button"
-          onClick={save}
-          disabled={saving || busyImage !== null || cropFile !== null}
-          aria-busy={saving}
-          className={`flex h-14 items-center justify-center gap-2.5 rounded-full bg-btn text-base font-semibold text-btn-ink transition-opacity hover:opacity-90 ${saving ? "cursor-progress" : "disabled:opacity-50"}`}
-        >
-          {saving && <Spinner />}
-          {saving ? "Saving…" : "Save details"}
-        </button>
       </div>
       {viewing && (cover || poster) && (
         <ImageViewer

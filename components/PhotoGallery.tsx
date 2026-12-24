@@ -4,31 +4,31 @@ import { useEffect, useRef, useState } from "react";
 import { createSupabaseClient } from "@/lib/supabase/client";
 import { fetchEventPhotos, fetchFirstPage, fetchOlderPhotos } from "@/lib/photoActions";
 import { PHOTO_PAGE_SIZE } from "@/lib/paging";
-import type { Photo, PhotoFilter } from "@/lib/types";
+import type { AlbumFacets, Photo, PhotoFilter } from "@/lib/types";
+import { photoMatches as matches } from "@/lib/photoFilter";
 import EventAlbum, { type EventAlbumProps } from "./EventAlbum";
-
-/** Does a photo belong in the current filtered view? */
-function matches(photo: Photo, filter: PhotoFilter): boolean {
-  if (!filter) return true;
-  return "category" in filter ? photo.prompt_id === filter.category : (photo.tags ?? []).includes(filter.tag);
-}
 
 export default function PhotoGallery({
   initialPhotos,
   initialStats,
   initialFacets,
+  initialFilter = null,
   ...albumProps
 }: {
+  /** The filter the first page was loaded with (a live multi-day event opens on today). */
+  initialFilter?: PhotoFilter;
   initialPhotos: Photo[];
   /** Album totals from the server (photos, distinct guest names). */
   initialStats: { photos: number; guests: number };
-  /** Categories with photos and the top hashtags (lib/data.ts → getAlbumFacets). */
-  initialFacets: { categories: string[]; tags: string[] };
+  /** Categories / days with photos and the top hashtags (lib/data.ts → getAlbumFacets). */
+  initialFacets: AlbumFacets;
 } & Omit<
   EventAlbumProps,
-  "photos" | "initialPhotoIds" | "onPhotoRemoved" | "onPhotoUpdated" | "totals" | "hasMore" | "onLoadMore" | "loadingMore" | "filter" | "onFilterChange" | "filtering" | "facets"
+  "photos" | "initialPhotoIds" | "onPhotoRemoved" | "onPhotoUpdated" | "onPhotoMoved" | "onReload" | "totals" | "hasMore" | "onLoadMore" | "loadingMore" | "filter" | "onFilterChange" | "filtering" | "facets"
 >) {
   const eventId = albumProps.event.id;
+  // Hosts see days hidden from guests; the server checks the token.
+  const hostToken = albumProps.mode === "host" ? albumProps.hostToken : undefined;
   const [photos, setPhotos] = useState<Photo[]>(initialPhotos);
   // Paged loading: the first page came from the server; older ones on scroll.
   const [hasMore, setHasMore] = useState(initialPhotos.length >= PHOTO_PAGE_SIZE);
@@ -36,13 +36,14 @@ export default function PhotoGallery({
   // Totals for the header, kept in step with live adds / removes.
   const [totals, setTotals] = useState(initialStats);
   // Category / hashtag filter, applied on the server so it covers every page.
-  const [filter, setFilter] = useState<PhotoFilter>(null);
+  const [filter, setFilter] = useState<PhotoFilter>(initialFilter);
   const [filtering, setFiltering] = useState(false);
   const [facets, setFacets] = useState(initialFacets);
   // Latest values for the live-update handler (it runs outside render).
   const photosRef = useRef(photos);
   const filterRef = useRef(filter);
   const filterRequest = useRef(0);
+  const hostTokenRef = useRef(hostToken);
   useEffect(() => {
     photosRef.current = photos;
     filterRef.current = filter;
@@ -64,22 +65,30 @@ export default function PhotoGallery({
     photosRef.current = next;
     setPhotos(next);
     setTotals((t) => ({ photos: Math.max(0, t.photos + newRows.length - removedCount), guests: t.guests + newNames.size }));
-    if (newRows.some((p) => p.prompt_id || p.tags?.length)) {
-      setFacets((f) => ({
-        categories: [...new Set([...f.categories, ...newRows.map((p) => p.prompt_id).filter((c): c is string => Boolean(c))])],
-        tags: [...new Set([...f.tags, ...newRows.flatMap((p) => p.tags ?? [])])].slice(0, 12),
-      }));
+    if (newRows.length || removedCount) {
+      const removedRows = prev.filter((p) => removed.has(p.id));
+      setFacets((f) => {
+        const days = { ...f.days };
+        for (const p of newRows) days[p.event_day] = { photos: (days[p.event_day]?.photos ?? 0) + 1, guests: days[p.event_day]?.guests ?? 0 };
+        for (const p of removedRows) if (days[p.event_day]) days[p.event_day] = { ...days[p.event_day], photos: Math.max(0, days[p.event_day].photos - 1) };
+        return {
+          categories: [...new Set([...f.categories, ...newRows.map((p) => p.prompt_id).filter((c): c is string => Boolean(c))])],
+          tags: [...new Set([...f.tags, ...newRows.flatMap((p) => p.tags ?? [])])].slice(0, 12),
+          days,
+        };
+      });
     }
   }
 
-  /** Switch the album to a category / hashtag (or back to everything). */
+  /** Switch the album to a category / hashtag / day (or back to everything). */
   async function changeFilter(next: PhotoFilter) {
     const request = ++filterRequest.current;
     setFilter(next);
     setFiltering(true);
     try {
-      const rows = await fetchFirstPage(eventId, next);
+      const rows = await fetchFirstPage(eventId, next, hostToken);
       if (request !== filterRequest.current) return; // a newer filter won
+      markLoaded(rows);
       photosRef.current = rows;
       setPhotos(rows);
       setHasMore(rows.length >= PHOTO_PAGE_SIZE);
@@ -96,8 +105,9 @@ export default function PhotoGallery({
     setLoadingMore(true);
     const request = filterRequest.current;
     try {
-      const older = await fetchOlderPhotos(eventId, { createdAt: last.created_at, id: last.id }, filter);
+      const older = await fetchOlderPhotos(eventId, { createdAt: last.created_at, id: last.id }, filter, hostToken);
       if (request !== filterRequest.current) return; // the filter changed meanwhile
+      markLoaded(older);
       setPhotos((prev) => {
         const seen = new Set(prev.map((p) => p.id));
         return [...prev, ...older.filter((p) => !seen.has(p.id))];
@@ -109,8 +119,11 @@ export default function PhotoGallery({
       setLoadingMore(false);
     }
   }
-  // Photos present on first render; anything else arrived live and animates in.
-  const [initialPhotoIds] = useState(() => new Set(initialPhotos.map((p) => p.id)));
+  // Photos loaded from the server (first render, filters, paging); anything
+  // else arrived live and animates in with a "NEW" badge.
+  const [initialPhotoIds, setLoadedIds] = useState(() => new Set(initialPhotos.map((p) => p.id)));
+  const markLoaded = (rows: Photo[]) =>
+    setLoadedIds((prev) => (rows.every((p) => prev.has(p.id)) ? prev : new Set([...prev, ...rows.map((p) => p.id)])));
 
   useEffect(() => {
     // A database trigger (0007_lock_down_reads.sql) broadcasts only the photo
@@ -131,7 +144,7 @@ export default function PhotoGallery({
       const batch = [...pending.entries()].slice(0, 100);
       batch.forEach(([id]) => pending.delete(id));
       try {
-        const rows = await fetchEventPhotos(eventId, batch.map(([id]) => id));
+        const rows = await fetchEventPhotos(eventId, batch.map(([id]) => id), hostTokenRef.current);
         if (cancelled) return;
         const found = new Map(rows.map((p) => [p.id, p]));
         // Removed: the trigger said deleted and the server confirms it's gone.
@@ -181,11 +194,29 @@ export default function PhotoGallery({
       photos={photos}
       initialPhotoIds={initialPhotoIds}
       onPhotoRemoved={(id) => applyChanges(new Set([id]), [])}
+      onPhotoMoved={(id, day) => {
+        const moved = photosRef.current.find((p) => p.id === id);
+        if (!moved) return;
+        const updated = { ...moved, event_day: day };
+        // Left the selected day: drop it from this view.
+        const next = filter?.day && filter.day !== day ? photosRef.current.filter((p) => p.id !== id) : photosRef.current.map((p) => (p.id === id ? updated : p));
+        photosRef.current = next;
+        setPhotos(next);
+        setFacets((f) => {
+          const days = { ...f.days };
+          const from = days[moved.event_day];
+          if (from) days[moved.event_day] = { ...from, photos: Math.max(0, from.photos - 1) };
+          days[day] = { photos: (days[day]?.photos ?? 0) + 1, guests: days[day]?.guests ?? 0 };
+          return { ...f, days };
+        });
+      }}
+      onReload={() => changeFilter(filterRef.current)}
       onPhotoUpdated={(id, changes) => {
         const next = photosRef.current.map((p) => (p.id === id ? { ...p, ...changes } : p));
         photosRef.current = next;
         setPhotos(next);
         setFacets((f) => ({
+          ...f,
           categories: changes.prompt_id && !f.categories.includes(changes.prompt_id) ? [...f.categories, changes.prompt_id] : f.categories,
           tags: [...new Set([...f.tags, ...changes.tags])].slice(0, 12),
         }));

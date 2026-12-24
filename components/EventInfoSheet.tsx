@@ -1,7 +1,9 @@
 "use client";
 
 import Image from "@/components/SafeImage";
-import type { Event } from "@/lib/types";
+import type { DayStat, Event } from "@/lib/types";
+import type { DayInfo } from "@/lib/eventDays";
+import { Itinerary } from "@/components/EventDays";
 import { displayDomain, eventImageSrc, formatEventDate } from "@/lib/eventDetails";
 import Sheet from "@/components/Sheet";
 import { ArrowRightIcon, LinkIcon } from "@/components/icons";
@@ -13,14 +15,21 @@ export default function EventInfoSheet({
   open,
   onClose,
   onEdit,
+  days = [],
+  dayStats = {},
+  onPickDay,
 }: {
   event: Event;
+  /** Multi-day events: the days (guests: without hidden ones) for the itinerary. */
+  days?: DayInfo[];
+  dayStats?: Record<string, DayStat>;
+  onPickDay?: (day: string) => void;
   open: boolean;
   onClose: () => void;
   onEdit?: () => void;
 }) {
   const poster = eventImageSrc(event, "poster");
-  const date = formatEventDate(event.event_date);
+  const date = formatEventDate(event.event_date, event.event_end_date);
   const empty = !poster && !date && !event.note && event.links.length === 0;
 
   return (
@@ -41,8 +50,14 @@ export default function EventInfoSheet({
 
         <div>
           <h3 className="event-title !text-[24px]">{event.name}</h3>
-          {date && <p className="mono mt-1.5 text-[11px] text-ink-3">{date}</p>}
+          {date && (
+            <p className="mono mt-1.5 text-[11px] text-ink-3">
+              {date}
+              {days.length > 0 && ` · ${days.length} days`}
+            </p>
+          )}
           {event.note && <p className="mt-2 whitespace-pre-line text-[15px] leading-relaxed text-ink-2">{event.note}</p>}
+          {days.length > 0 && <Itinerary days={days} stats={dayStats} onPick={onPickDay} />}
         </div>
 
         {event.links.length > 0 && (

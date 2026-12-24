@@ -6,6 +6,7 @@
 import type { Event, EventLink } from "@/lib/types";
 import { isThemeId, type ThemeId } from "@/lib/themes";
 import { isEventType, type EventTypeId } from "@/lib/eventTypes";
+import { cleanHiddenDays, eventDays, formatEventDateRange, validateDateRange, validateDayNames } from "@/lib/eventDays";
 
 export const LIMITS = { name: 100, note: 280, links: 4, linkLabel: 40, linkUrl: 500 } as const;
 
@@ -15,6 +16,12 @@ export type DetailsInput = {
   name: string;
   theme: string;
   eventDate: string; // "" or YYYY-MM-DD
+  /** Last day of a multi-day event (0018). "" / missing = one day. */
+  eventEndDate?: string;
+  /** Day names keyed by date (0019); only the event's own days are kept. */
+  dayNames?: Record<string, string> | null;
+  /** Days hidden from guests (0019). */
+  hiddenDays?: string[];
   note: string;
   links: { label: string; url: string }[];
   /** "" = not set (albums made before 0016). The create form requires one. */
@@ -25,6 +32,9 @@ export type ValidDetails = {
   name: string;
   theme: ThemeId;
   event_date: string | null;
+  event_end_date: string | null;
+  day_names: Record<string, string> | null;
+  hidden_days: string[];
   note: string | null;
   links: EventLink[];
   event_type: EventTypeId | null;
@@ -61,15 +71,15 @@ export function validateDetails(input: DetailsInput): { ok: true; value: ValidDe
 
   if (!isThemeId(input.theme)) return { ok: false, error: "Pick one of the themes." };
 
-  const rawDate = String(input.eventDate ?? "").trim();
-  let event_date: string | null = null;
-  if (rawDate) {
-    const d = new Date(`${rawDate}T00:00:00Z`);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(rawDate) || Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== rawDate) {
-      return { ok: false, error: "That date doesn't look right." };
-    }
-    event_date = rawDate;
-  }
+  const dates = validateDateRange(String(input.eventDate ?? ""), String(input.eventEndDate ?? ""));
+  if (!dates.ok) return dates;
+  const event_date = dates.start;
+  const event_end_date = dates.end;
+  const days = eventDays({ event_date, event_end_date });
+  const names = validateDayNames(input.dayNames ?? null, days);
+  if (!names.ok) return names;
+  const day_names = names.value;
+  const hidden_days = cleanHiddenDays(input.hiddenDays ?? [], days);
 
   const note = String(input.note ?? "").trim();
   if (note.length > LIMITS.note) return { ok: false, error: `Keep the note under ${LIMITS.note} characters.` };
@@ -91,7 +101,7 @@ export function validateDetails(input: DetailsInput): { ok: true; value: ValidDe
   if (rawType && !isEventType(rawType)) return { ok: false, error: "Pick one of the event types." };
   const event_type = rawType ? (rawType as EventTypeId) : null;
 
-  return { ok: true, value: { name, theme: input.theme, event_date, note: note || null, links, event_type } };
+  return { ok: true, value: { name, theme: input.theme, event_date, event_end_date, day_names, hidden_days, note: note || null, links, event_type } };
 }
 
 /** "Sam & Alex's Wedding" → "S&A", "Mia's 30th" → "M3", "Gala" → "G". */
@@ -109,11 +119,9 @@ export function monogram(name: string): string {
   return (letters.join("") || "?").toUpperCase();
 }
 
-export function formatEventDate(date: string | null): string | null {
-  if (!date) return null;
-  const d = new Date(`${date}T00:00:00Z`);
-  if (Number.isNaN(d.getTime())) return null;
-  return d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+/** "Sat 14 November 2026", or a range for a multi-day event. */
+export function formatEventDate(date: string | null, endDate?: string | null): string | null {
+  return formatEventDateRange(date, endDate);
 }
 
 /** URL for an event's cover or poster (served from the private bucket by

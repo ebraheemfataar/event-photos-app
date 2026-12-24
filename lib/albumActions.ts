@@ -17,6 +17,7 @@ export type MyAlbumSummary = {
   status: "live" | "closed" | "expired";
   createdAt: string;
   eventDate: string | null;
+  eventEndDate: string | null;
   cover: string | null;
   photos: number;
 };
@@ -32,13 +33,13 @@ export async function getMyAlbums(entries: { id: string; token: string }[]): Pro
   const supabase = createServiceClient();
   const { data } = await supabase
     .from("events")
-    .select("id, name, host_token, is_active, expires_at, created_at, event_date, cover_path, poster_path")
+    .select("id, name, host_token, is_active, expires_at, created_at, event_date, event_end_date, cover_path, poster_path")
     .in(
       "id",
       wanted.map((e) => e.id)
     );
   const tokenFor = new Map(wanted.map((e) => [e.id, e.token]));
-  type Row = Pick<Event, "id" | "name" | "is_active" | "expires_at" | "created_at" | "event_date" | "cover_path" | "poster_path"> & {
+  type Row = Pick<Event, "id" | "name" | "is_active" | "expires_at" | "created_at" | "event_date" | "event_end_date" | "cover_path" | "poster_path"> & {
     host_token: string;
   };
   const mine = ((data as Row[] | null) ?? []).filter((e) => tokenFor.get(e.id) === e.host_token);
@@ -56,6 +57,7 @@ export async function getMyAlbums(entries: { id: string; token: string }[]): Pro
     status: isExpired(e.expires_at) ? "expired" : e.is_active ? "live" : "closed",
     createdAt: e.created_at,
     eventDate: e.event_date,
+    eventEndDate: e.event_end_date,
     cover: eventImageSrc(e, "cover"),
     photos: counts[i],
   }));

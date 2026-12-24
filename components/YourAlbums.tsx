@@ -77,7 +77,7 @@ export default function YourAlbums() {
                         <span>
                           {album.photos.toLocaleString("en-GB")} {album.photos === 1 ? "photo" : "photos"}
                         </span>
-                        {album.eventDate && <span>{formatEventDate(album.eventDate)}</span>}
+                        {album.eventDate && <span>{formatEventDate(album.eventDate, album.eventEndDate)}</span>}
                       </>
                     )
                   )}

@@ -11,6 +11,8 @@ import type { Category } from "@/lib/categories";
 import HashtagChips from "@/components/HashtagChips";
 import { CameraIcon, CloseIcon, ImagesIcon, PlusIcon } from "@/components/icons";
 import Spinner from "@/components/Spinner";
+import { DayChoiceList } from "@/components/EventDays";
+import type { DayInfo } from "@/lib/eventDays";
 
 /** A message from the server that's safe to show as-is. */
 class UploadError extends Error {}
@@ -34,6 +36,8 @@ export default function PhotoUploadForm({
   hostToken,
   onUploaded,
   onStatusChange,
+  dayChoices,
+  defaultDay = null,
 }: {
   eventId: string;
   /** The album's categories (lib/categories.ts → categoriesFor). */
@@ -45,7 +49,12 @@ export default function PhotoUploadForm({
   defaultName?: string;
   /** Host page: marks uploads as the host's (never rate-limited or counted as a guest). */
   hostToken?: string;
-  onUploaded?: (count: number) => void;
+  /** Called after sharing, with the days the photos landed on (0019). */
+  onUploaded?: (count: number, days: string[]) => void;
+  /** Host of a multi-day event: pick the day the photos go to (guests'
+   * photos always go to the day they're added). */
+  dayChoices?: DayInfo[];
+  defaultDay?: string | null;
   /** Staged photos / upload in progress, for "are you sure?" warnings. Also
    * reported after the form unmounts, since an upload keeps going if the
    * sheet is closed mid-way. */
@@ -54,6 +63,8 @@ export default function PhotoUploadForm({
   const [guestName, setGuestName] = useState("");
   const [selectedPromptId, setSelectedPromptId] = useState<string | null>(null);
   const [tags, setTags] = useState<string[]>([]);
+  const [chosenDay, setChosenDay] = useState<string | null>(defaultDay);
+  const chosenInfo = dayChoices?.find((d) => d.day === chosenDay) ?? null;
   const [staged, setStaged] = useState<Staged[]>([]);
   const [isUploading, setIsUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -142,6 +153,7 @@ export default function PhotoUploadForm({
     const supabase = createSupabaseClient();
     const guestId = getGuestId();
     let shared = 0;
+    const landedDays = new Set<string>();
 
     try {
       for (const item of queue) {
@@ -172,8 +184,10 @@ export default function PhotoUploadForm({
           guestName: guestName.trim() || defaultName,
           promptId: selectedPromptId,
           tags,
+          eventDay: dayChoices ? chosenDay : null,
         });
         if (!done.ok) throw new UploadError(done.error);
+        if (done.eventDay) landedDays.add(done.eventDay);
         rememberMyPhoto(start.photoId);
 
         // Drop each finished photo, so Share again only sends what's left.
@@ -184,7 +198,7 @@ export default function PhotoUploadForm({
       }
       setSelectedPromptId(null);
       setTags([]);
-      onUploaded?.(shared);
+      onUploaded?.(shared, [...landedDays]);
     } catch (e) {
       const reason = e instanceof UploadError ? e.message : "Upload failed. Check your connection and try again.";
       setError(shared > 0 ? `${shared} shared. ${reason}` : reason);
@@ -271,6 +285,19 @@ export default function PhotoUploadForm({
 
       <HashtagChips hashtags={hashtags} selected={tags} onChange={setTags} disabled={isUploading} />
 
+      {dayChoices && dayChoices.length > 0 && (
+        <section aria-label="Add to day">
+          <div className="flex items-baseline justify-between">
+            <h3 className="text-[15px] font-bold">Add to</h3>
+            <span className="mono text-[10px] text-ink-3">Hosts only</span>
+          </div>
+          <p className="mb-2 mt-0.5 text-[13px] leading-snug text-ink-2">
+            Guests&apos; photos always go to the day they add them. You can pick any day.
+          </p>
+          <DayChoiceList days={dayChoices} value={chosenDay} onChange={setChosenDay} />
+        </section>
+      )}
+
       {progress && (
         <div role="status" aria-live="polite" className="rounded-[18px] border border-line bg-surface p-3">
           <div className="flex justify-between text-sm font-semibold">
@@ -314,7 +341,7 @@ export default function PhotoUploadForm({
             aria-busy={isUploading}
             className={`flex h-14 items-center justify-between rounded-full bg-btn pl-[22px] pr-2 text-base font-semibold text-btn-ink transition-opacity hover:opacity-90 active:scale-[0.98] ${isUploading ? "cursor-progress" : ""}`}
           >
-            {isUploading ? "Sharing…" : error ? `Try again · ${count === 1 ? "1 photo" : `${count} photos`}` : `Share ${count === 1 ? "photo" : `${count} photos`}`}
+            {isUploading ? "Sharing…" : error ? `Try again · ${count === 1 ? "1 photo" : `${count} photos`}` : `Share ${count === 1 ? "photo" : `${count} photos`}${chosenInfo ? ` to ${chosenInfo.label}` : ""}`}
             <span className="flex h-10 w-10 items-center justify-center rounded-full bg-accent text-accent-ink">
               {isUploading ? <Spinner /> : <ArrowUp />}
             </span>

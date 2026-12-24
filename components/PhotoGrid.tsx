@@ -1,12 +1,13 @@
 "use client";
 
 import { useState } from "react";
+import { formatTimeSA } from "@/lib/eventDays";
 import Image from "next/image";
 import type { Photo } from "@/lib/types";
 import type { Category } from "@/lib/categories";
 import { photoSrc, thumbSrc } from "@/lib/photoSrc";
 import { avatarSwatch, initialOf, promptSwatch, timeAgo } from "@/lib/display";
-import { PencilIcon, PlusIcon, TrashIcon } from "@/components/icons";
+import { ClockIcon, PencilIcon, PlusIcon, TrashIcon } from "@/components/icons";
 
 type Common = {
   photos: Photo[];
@@ -98,7 +99,11 @@ export function FeedView({
   lookupCategory,
   onTag,
   onEdit,
+  showTime = false,
 }: Common & {
+  /** Multi-day events: show the time of day ("21:40") instead of "2h ago";
+   * the day itself is in the section above (0019). */
+  showTime?: boolean;
   /** Edit button (category / hashtags) wherever removing is allowed. */
   onEdit?: (photo: Photo) => void;
   /** A remove button on posts (host: all; guest: their own). */
@@ -124,8 +129,14 @@ export function FeedView({
               </span>
               <div className="min-w-0 flex-1">
                 <div className="truncate text-sm font-semibold">{photo.guest_name || "Guest"}</div>
-                <div className="text-xs text-ink-3" suppressHydrationWarning>
-                  {timeAgo(photo.created_at)}
+                <div className="flex items-center gap-1 text-xs text-ink-3" suppressHydrationWarning>
+                  {showTime ? (
+                    <>
+                      <ClockIcon size={12} /> {formatTimeSA(photo.created_at)}
+                    </>
+                  ) : (
+                    timeAgo(photo.created_at)
+                  )}
                 </div>
               </div>
               {prompt && (
