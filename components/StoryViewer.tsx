@@ -3,10 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import type { Photo } from "@/lib/types";
-import { getPromptById } from "@/lib/prompts";
+import type { Category } from "@/lib/categories";
 import { photoSrc } from "@/lib/photoSrc";
 import { avatarSwatch, initialOf, timeAgo } from "@/lib/display";
-import { ChevronLeftIcon, ChevronRightIcon, CloseIcon, TrashIcon } from "@/components/icons";
+import { ChevronLeftIcon, ChevronRightIcon, CloseIcon, PencilIcon, TrashIcon } from "@/components/icons";
 
 const MAX_SEGMENTS = 20;
 
@@ -20,7 +20,17 @@ export default function StoryViewer({
   canRemove,
   removeLabel = () => "Remove photo",
   paused = false,
+  lookupCategory,
+  onEdit,
+  onTag,
 }: {
+  /** Tapping a hashtag closes the viewer and filters the album by it. */
+  onTag?: (tag: string) => void;
+  /** Shows an edit (category / hashtags) button where removing is allowed:
+   * host on every photo, a guest on their own. */
+  onEdit?: (photo: Photo) => void;
+  /** Finds a photo's category (the album's list, then the library). */
+  lookupCategory: (id: string | null | undefined) => Category | undefined;
   photos: Photo[];
   index: number;
   onIndexChange: (index: number) => void;
@@ -86,7 +96,7 @@ export default function StoryViewer({
 
   if (!photo) return null;
 
-  const prompt = getPromptById(photo.prompt_id);
+  const prompt = lookupCategory(photo.prompt_id);
   const avatar = avatarSwatch(photo.guest_name);
   const name = photo.guest_name || "Guest";
   const segmented = total <= MAX_SEGMENTS;
@@ -163,46 +173,65 @@ export default function StoryViewer({
             )}
           </div>
 
-          <div className="absolute inset-x-3 top-6 flex items-center gap-2.5 pr-0 text-white">
-            <span
-              className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full border-2 border-white text-sm font-semibold"
-              style={{ background: avatar.bg, color: avatar.ink }}
-            >
-              {initialOf(photo.guest_name)}
-            </span>
-            <div className="min-w-0 flex-1 truncate text-sm">
-              <span className="font-semibold">{name}</span>{" "}
-              <span className="opacity-80" suppressHydrationWarning>
+          <button
+            ref={closeRef}
+            type="button"
+            onClick={onClose}
+            aria-label="Close"
+            className="absolute right-2 top-6 z-10 flex h-11 w-11 items-center justify-center rounded-full text-white hover:bg-white/15"
+          >
+            <CloseIcon size={24} />
+          </button>
+
+          {/* TikTok-style: a fade at the bottom, who / category / hashtags at
+              the bottom left, and the actions in a column on the right. */}
+          <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-56 bg-gradient-to-t from-black/75 via-black/35 to-transparent" />
+
+          <div className="absolute bottom-4 left-4 right-20 z-10 flex flex-col gap-1.5 text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.45)]">
+            <div className="flex min-w-0 items-center gap-2">
+              <span
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-2 border-white text-[13px] font-semibold [text-shadow:none]"
+                style={{ background: avatar.bg, color: avatar.ink }}
+              >
+                {initialOf(photo.guest_name)}
+              </span>
+              <span className="truncate text-[15px] font-bold">{name}</span>
+              <span className="shrink-0 text-[13px] text-white/75" suppressHydrationWarning>
                 · {timeAgo(photo.created_at)}
               </span>
             </div>
-            {onRemove && (canRemove?.(photo) ?? true) && (
-              <button
-                type="button"
-                onClick={() => onRemove(photo)}
-                aria-label={removeLabel(photo)}
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white hover:bg-white/15"
-              >
-                <TrashIcon size={21} />
-              </button>
+            {prompt && (
+              <p className="text-[15px] font-semibold">
+                <span aria-hidden="true">{prompt.emoji}</span> {prompt.label}
+              </p>
             )}
-            <button
-              ref={closeRef}
-              type="button"
-              onClick={onClose}
-              aria-label="Close"
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white hover:bg-white/15"
-            >
-              <CloseIcon size={24} />
-            </button>
+            {photo.tags?.length > 0 && (
+              <p className="flex flex-wrap gap-x-2 text-[15px] font-bold">
+                {photo.tags.map((t) =>
+                  onTag ? (
+                    <button key={t} type="button" onClick={() => onTag(t)} aria-label={`Show photos tagged ${t}`} className="hover:underline">
+                      #{t}
+                    </button>
+                  ) : (
+                    <span key={t}>#{t}</span>
+                  )
+                )}
+              </p>
+            )}
           </div>
 
-          {prompt && (
-            <div className="pointer-events-none absolute left-1/2 top-[110px] w-48 -translate-x-1/2 -rotate-6 rounded-[18px] bg-white px-3.5 py-3 text-center text-[#0E0E10] shadow-[0_12px_30px_rgba(0,0,0,0.25)]">
-              <div aria-hidden="true" className="text-[30px] leading-none">
-                {prompt.emoji}
-              </div>
-              <div className="mt-1.5 text-base font-semibold leading-tight tracking-[-0.03em]">{prompt.label}</div>
+          {((onEdit || onRemove) && (canRemove?.(photo) ?? true)) && (
+            <div className="absolute bottom-4 right-3 z-10 flex flex-col items-center gap-4">
+              {onEdit && (
+                <RailButton label="Edit" ariaLabel="Edit category and hashtags" onClick={() => onEdit(photo)}>
+                  <PencilIcon size={20} />
+                </RailButton>
+              )}
+              {onRemove && (
+                <RailButton label="Delete" ariaLabel={removeLabel(photo)} onClick={() => onRemove(photo)}>
+                  <TrashIcon size={20} />
+                </RailButton>
+              )}
             </div>
           )}
         </div>
@@ -232,5 +261,29 @@ export default function StoryViewer({
         </div>
       </div>
     </div>
+  );
+}
+
+/** A round action on the right edge (TikTok-style), with a label under it. */
+function RailButton({
+  label,
+  ariaLabel,
+  onClick,
+  children,
+}: {
+  label: string;
+  ariaLabel: string;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button type="button" onClick={onClick} aria-label={ariaLabel} className="flex flex-col items-center gap-1 text-white">
+      <span className="flex h-12 w-12 items-center justify-center rounded-full bg-black/35 backdrop-blur-sm transition-colors hover:bg-black/55">
+        {children}
+      </span>
+      <span aria-hidden="true" className="text-[11px] font-semibold [text-shadow:0_1px_2px_rgba(0,0,0,0.5)]">
+        {label}
+      </span>
+    </button>
   );
 }

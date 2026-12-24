@@ -36,6 +36,10 @@ export function demoEvent(createdAt: string): Event {
     legacy_uncapped: false,
     event_type: "wedding",
     card_text: null,
+    // The demo keeps the original prompts as its categories.
+    categories: null,
+    classic_categories: true,
+    hashtags: ["TeamBride", "TeamGroom", "Family", "Friends"],
   };
 }
 
@@ -80,6 +84,17 @@ const SEED: [string, string | null, string | null, number][] = [
   ["1511632765486-a01980e01a18", "Jamie", "see-you-soon", 205],
 ];
 
+/** A few hashtags so /demo shows the tag chips (index → tags). */
+const DEMO_TAGS: Record<number, string[]> = {
+  0: ["TeamBride"],
+  1: ["Friends"],
+  3: ["TeamGroom"],
+  8: ["TeamBride", "Family"],
+  10: ["Family"],
+  13: ["TeamBride"],
+  15: ["Friends"],
+};
+
 export function demoPhotos(now = Date.now()): Photo[] {
   return SEED.map(([id, guest, prompt, minutesAgo], i) => ({
     id: `demo-${i}`,
@@ -88,6 +103,7 @@ export function demoPhotos(now = Date.now()): Photo[] {
     guest_name: guest,
     content_type: "image/jpeg",
     prompt_id: prompt,
+    tags: DEMO_TAGS[i] ?? [],
     thumb_path: null,
     created_at: new Date(now - minutesAgo * 60_000).toISOString(),
   }));

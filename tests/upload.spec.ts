@@ -49,9 +49,12 @@ test("host can add photos from the host page, named 'Host' by default", async ({
   await subscribed;
 
   await page.getByRole("button", { name: "Add photos" }).first().click();
-  await expect(page.getByPlaceholder("optional")).toHaveValue("Host");
+  // "Host" is the placeholder (used if left empty); typing replaces it.
+  const nameBox = page.getByRole("textbox", { name: /Your name/ });
+  await expect(nameBox).toHaveValue("");
+  await expect(nameBox).toHaveAttribute("placeholder", "Host");
   const name = `Host ${Date.now()}`;
-  await page.getByPlaceholder("optional").fill(name);
+  await nameBox.fill(name);
   await page
     .locator('input[type="file"][multiple]')
     .setInputFiles({ name: "host.jpg", mimeType: "image/jpeg", buffer: await makeJpeg(page, "#1F3A2B") });

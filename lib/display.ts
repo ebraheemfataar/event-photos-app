@@ -28,7 +28,26 @@ const PROMPT_SWATCH: Record<string, keyof typeof SWATCHES> = {
   "decor-detail": "gr",
   "see-you-soon": "pu",
   "group-photo": "or",
+  // Category library (lib/categories.ts, 0017)
+  ceremony: "cr",
+  "with-the-couple": "pk",
+  "first-dance": "pu",
+  speeches: "ye",
+  cake: "pk",
+  family: "li",
+  "the-ring": "sk",
+  gifts: "or",
+  games: "bl",
+  "the-graduate": "bk",
+  keynote: "bl",
+  "our-stand": "or",
+  networking: "sk",
+  awards: "ye",
+  "team-photo": "gr",
+  "behind-the-scenes": "bk",
 };
+
+const SWATCH_CYCLE: (keyof typeof SWATCHES)[] = ["or", "bl", "ye", "pk", "gr", "sk", "li", "pu", "cr"];
 
 /** Short labels for the 62px highlight circles. */
 const PROMPT_SHORT: Record<string, string> = {
@@ -43,17 +62,29 @@ const PROMPT_SHORT: Record<string, string> = {
   "decor-detail": "Decor",
   "see-you-soon": "Goodbyes",
   "group-photo": "Group",
+  "with-the-couple": "Couple",
+  "first-dance": "1st dance",
+  "the-ring": "Ring",
+  "the-graduate": "Graduate",
+  networking: "Network",
+  "team-photo": "Team",
+  "behind-the-scenes": "Backstage",
 };
 
+/** Category colour: fixed for library ones, stable per id for host-made ones. */
 export function promptSwatch(id: string): Swatch {
-  return SWATCHES[PROMPT_SWATCH[id] ?? "or"];
+  const known = PROMPT_SWATCH[id];
+  if (known) return SWATCHES[known];
+  let h = 0;
+  for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return SWATCHES[SWATCH_CYCLE[h % SWATCH_CYCLE.length]];
 }
 
 export function promptShortLabel(id: string, fallback: string): string {
   return PROMPT_SHORT[id] ?? fallback;
 }
 
-const AVATAR_ORDER: (keyof typeof SWATCHES)[] = ["or", "bl", "ye", "pk", "gr", "sk", "li", "pu", "cr"];
+const AVATAR_ORDER = SWATCH_CYCLE;
 
 /** Stable colour per guest name, for initial avatars. */
 export function avatarSwatch(name: string | null): Swatch {

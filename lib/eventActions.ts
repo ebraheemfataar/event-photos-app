@@ -5,6 +5,8 @@ import { createServiceClient } from "@/lib/supabase/server";
 import { isEventHost, isUuid } from "@/lib/data";
 import { validateDetails, type DetailsInput, type EventImageKind } from "@/lib/eventDetails";
 import { validateCardText } from "@/lib/cardText";
+import { validateCategories } from "@/lib/categories";
+import { validateHashtags } from "@/lib/tags";
 
 // Host-only writes for event details (0008_event_details.sql). Server
 // Functions are public POST endpoints, so EVERY function here first checks
@@ -38,6 +40,26 @@ export async function saveCardText(eventId: string, hostToken: string, input: un
   const checked = validateCardText(input);
   if (!checked.ok) return checked;
   const { error } = await createServiceClient().from("events").update({ card_text: checked.value }).eq("id", eventId);
+  return error ? { ok: false, error: "Couldn't save. Try again." } : { ok: true };
+}
+
+/** The host's photo categories (0017). Photos already in a removed category
+ * keep it (photos.prompt_id is plain text); new uploads can't pick it. */
+export async function saveCategories(eventId: string, hostToken: string, input: unknown): Promise<Result> {
+  if (!isUuid(eventId) || !(await isEventHost(eventId, hostToken))) return NOT_HOST;
+  const checked = validateCategories(input);
+  if (!checked.ok) return checked;
+  const { error } = await createServiceClient().from("events").update({ categories: checked.value }).eq("id", eventId);
+  return error ? { ok: false, error: "Couldn't save. Try again." } : { ok: true };
+}
+
+/** The host's hashtags (0017): the chips guests can tap. Photos keep tags
+ * that are later removed from the list. */
+export async function saveHashtags(eventId: string, hostToken: string, input: unknown): Promise<Result> {
+  if (!isUuid(eventId) || !(await isEventHost(eventId, hostToken))) return NOT_HOST;
+  const checked = validateHashtags(input);
+  if (!checked.ok) return checked;
+  const { error } = await createServiceClient().from("events").update({ hashtags: checked.value }).eq("id", eventId);
   return error ? { ok: false, error: "Couldn't save. Try again." } : { ok: true };
 }
 

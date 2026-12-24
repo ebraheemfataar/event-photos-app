@@ -38,7 +38,7 @@ test.describe("end-to-end", () => {
 
   async function pickFile(page: Page, file: { name: string; mimeType: string; buffer: Buffer }, name?: string) {
     await page.getByRole("button", { name: "Add photos" }).first().click();
-    if (name) await page.getByPlaceholder("optional").fill(name);
+    if (name) await page.getByRole("textbox", { name: /Your name/ }).fill(name);
     await page.locator('input[type="file"][multiple]').setInputFiles(file);
     await page.getByRole("button", { name: "Share photo" }).click();
   }

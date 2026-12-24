@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { headers } from "next/headers";
-import { eventShowsBadge, getAddOns, getAlbumStats, getEvent, getEventPhotos, getPlanStatus, getPlans, isEventHost } from "@/lib/data";
+import { eventShowsBadge, getAddOns, getAlbumFacets, getAlbumStats, getEvent, getEventPhotos, getPlanStatus, getPlans, isEventHost } from "@/lib/data";
 import PhotoGallery from "@/components/PhotoGallery";
 import { payfastConfig } from "@/lib/payments/config";
 
@@ -35,13 +35,14 @@ export default async function HostPage({
     headersList.get("x-forwarded-proto") ?? (isLocalHost ? "http" : "https");
   const guestUrl = host ? `${protocol}://${host}/e/${event.id}` : "";
 
-  const [photos, planStatus, plans, addOns, showBadge, stats] = await Promise.all([
+  const [photos, planStatus, plans, addOns, showBadge, stats, facets] = await Promise.all([
     getEventPhotos(event.id),
     isHost ? getPlanStatus(event) : null,
     isHost ? getPlans() : [],
     isHost ? getAddOns() : [],
     eventShowsBadge(event),
     getAlbumStats(event.id),
+    getAlbumFacets(event.id),
   ]);
 
   return (
@@ -49,6 +50,7 @@ export default async function HostPage({
       event={event}
       initialPhotos={photos}
       initialStats={stats}
+      initialFacets={facets}
       mode={isHost ? "host" : "viewer"}
       guestUrl={guestUrl}
       hostToken={isHost ? t : undefined}

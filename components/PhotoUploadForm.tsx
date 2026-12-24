@@ -7,6 +7,8 @@ import { MAX_UPLOAD_BYTES, PASSTHROUGH_TYPES } from "@/lib/compressOptions";
 import { finishPhotoUpload, startPhotoUpload } from "@/lib/uploadActions";
 import { getGuestId, rememberMyPhoto } from "@/lib/guestId";
 import PromptChips from "@/components/PromptChips";
+import type { Category } from "@/lib/categories";
+import HashtagChips from "@/components/HashtagChips";
 import { CameraIcon, CloseIcon, ImagesIcon, PlusIcon } from "@/components/icons";
 import Spinner from "@/components/Spinner";
 
@@ -26,13 +28,20 @@ export type UploadStatus = { staged: number; uploading: boolean };
  * (lib/uploadActions.ts). Nothing uploads until Share is tapped. */
 export default function PhotoUploadForm({
   eventId,
+  categories,
+  hashtags,
   defaultName = "",
   hostToken,
   onUploaded,
   onStatusChange,
 }: {
   eventId: string;
-  /** Pre-filled "Your name" (the host page passes "Host"); editable. */
+  /** The album's categories (lib/categories.ts → categoriesFor). */
+  categories: Category[];
+  /** The album's hashtags (lib/tags.ts → tagsFor); guests tap to add. */
+  hashtags: string[];
+  /** Name used when the box is left empty, shown as its placeholder (the
+   * host page passes "Host"). Typing replaces it rather than adding to it. */
   defaultName?: string;
   /** Host page: marks uploads as the host's (never rate-limited or counted as a guest). */
   hostToken?: string;
@@ -42,8 +51,9 @@ export default function PhotoUploadForm({
    * sheet is closed mid-way. */
   onStatusChange?: (status: UploadStatus) => void;
 }) {
-  const [guestName, setGuestName] = useState(defaultName);
+  const [guestName, setGuestName] = useState("");
   const [selectedPromptId, setSelectedPromptId] = useState<string | null>(null);
+  const [tags, setTags] = useState<string[]>([]);
   const [staged, setStaged] = useState<Staged[]>([]);
   const [isUploading, setIsUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -159,8 +169,9 @@ export default function PhotoUploadForm({
           eventId,
           photoId: start.photoId,
           guestId,
-          guestName,
+          guestName: guestName.trim() || defaultName,
           promptId: selectedPromptId,
+          tags,
         });
         if (!done.ok) throw new UploadError(done.error);
         rememberMyPhoto(start.photoId);
@@ -172,6 +183,7 @@ export default function PhotoUploadForm({
         setProgress((p) => (p ? { ...p, done: p.done + 1 } : p));
       }
       setSelectedPromptId(null);
+      setTags([]);
       onUploaded?.(shared);
     } catch (e) {
       const reason = e instanceof UploadError ? e.message : "Upload failed. Check your connection and try again.";
@@ -247,7 +259,7 @@ export default function PhotoUploadForm({
           type="text"
           value={guestName}
           onChange={(e) => setGuestName(e.target.value)}
-          placeholder="optional"
+          placeholder={defaultName || "optional"}
           maxLength={60}
           autoComplete="given-name"
           disabled={isUploading}
@@ -255,7 +267,9 @@ export default function PhotoUploadForm({
         />
       </label>
 
-      <PromptChips selectedId={selectedPromptId} onSelect={setSelectedPromptId} />
+      <PromptChips categories={categories} selectedId={selectedPromptId} onSelect={setSelectedPromptId} />
+
+      <HashtagChips hashtags={hashtags} selected={tags} onChange={setTags} disabled={isUploading} />
 
       {progress && (
         <div role="status" aria-live="polite" className="rounded-[18px] border border-line bg-surface p-3">

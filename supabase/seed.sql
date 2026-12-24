@@ -9,13 +9,15 @@
 -- objects in the local storage bucket; the album renders any storage_path that
 -- starts with https:// as-is. Uploads you make locally go to the local bucket.
 
-insert into public.events (id, name, host_token, is_active, created_at)
+-- classic_categories: the seed photos use the original prompts (0017).
+insert into public.events (id, name, host_token, is_active, created_at, classic_categories)
 values (
   '00000000-0000-4000-8000-000000000001',
   'Sam & Alex''s Wedding',
   '00000000-0000-4000-8000-0000000000aa',
   true,
-  now() - interval '4 hours'
+  now() - interval '4 hours',
+  true
 );
 
 insert into public.photos (event_id, storage_path, guest_name, content_type, prompt_id, created_at)

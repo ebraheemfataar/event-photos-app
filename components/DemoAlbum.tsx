@@ -8,6 +8,7 @@ import ThemePicker from "./ThemePicker";
 import { DEMO_ADD_ONS, DEMO_PLANS, demoEvent } from "@/lib/demoPhotos";
 import { planStatus } from "@/lib/plans";
 import type { ValidDetails } from "@/lib/eventDetails";
+import type { Category } from "@/lib/categories";
 import { THEMES, themeName, type ThemeId } from "@/lib/themes";
 
 /** Static mock album — no Supabase, no realtime. Host removals only change
@@ -49,6 +50,14 @@ export default function DemoAlbum({
     chooseTheme(nextTheme);
   }
 
+  function applyCategories(categories: Category[]) {
+    setBaseEvent((e) => ({ ...e, categories }));
+  }
+
+  function applyHashtags(hashtags: string[]) {
+    setBaseEvent((e) => ({ ...e, hashtags }));
+  }
+
   return (
     <>
       <EventAlbum
@@ -59,7 +68,10 @@ export default function DemoAlbum({
         mode={mode}
         guestUrl={guestUrl}
         onPhotoRemoved={(id) => setPhotos((prev) => prev.filter((p) => p.id !== id))}
+        onPhotoUpdated={(id, changes) => setPhotos((prev) => prev.map((p) => (p.id === id ? { ...p, ...changes } : p)))}
         onDemoEdit={applyDetails}
+        onCategoriesSaved={applyCategories}
+        onHashtagsSaved={applyHashtags}
         planStatus={planStatus(baseEvent, DEMO_PLANS[1], { photos: photos.length })}
         plans={DEMO_PLANS}
         showBadge={DEMO_PLANS.find((p) => p.id === baseEvent.plan)?.shows_badge ?? true}

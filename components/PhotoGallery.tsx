@@ -2,20 +2,32 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createSupabaseClient } from "@/lib/supabase/client";
-import { fetchEventPhotos, fetchOlderPhotos } from "@/lib/photoActions";
+import { fetchEventPhotos, fetchFirstPage, fetchOlderPhotos } from "@/lib/photoActions";
 import { PHOTO_PAGE_SIZE } from "@/lib/paging";
-import type { Photo } from "@/lib/types";
+import type { Photo, PhotoFilter } from "@/lib/types";
 import EventAlbum, { type EventAlbumProps } from "./EventAlbum";
+
+/** Does a photo belong in the current filtered view? */
+function matches(photo: Photo, filter: PhotoFilter): boolean {
+  if (!filter) return true;
+  return "category" in filter ? photo.prompt_id === filter.category : (photo.tags ?? []).includes(filter.tag);
+}
 
 export default function PhotoGallery({
   initialPhotos,
   initialStats,
+  initialFacets,
   ...albumProps
 }: {
   initialPhotos: Photo[];
   /** Album totals from the server (photos, distinct guest names). */
   initialStats: { photos: number; guests: number };
-} & Omit<EventAlbumProps, "photos" | "initialPhotoIds" | "onPhotoRemoved" | "totals" | "hasMore" | "onLoadMore" | "loadingMore">) {
+  /** Categories with photos and the top hashtags (lib/data.ts → getAlbumFacets). */
+  initialFacets: { categories: string[]; tags: string[] };
+} & Omit<
+  EventAlbumProps,
+  "photos" | "initialPhotoIds" | "onPhotoRemoved" | "onPhotoUpdated" | "totals" | "hasMore" | "onLoadMore" | "loadingMore" | "filter" | "onFilterChange" | "filtering" | "facets"
+>) {
   const eventId = albumProps.event.id;
   const [photos, setPhotos] = useState<Photo[]>(initialPhotos);
   // Paged loading: the first page came from the server; older ones on scroll.
@@ -23,33 +35,69 @@ export default function PhotoGallery({
   const [loadingMore, setLoadingMore] = useState(false);
   // Totals for the header, kept in step with live adds / removes.
   const [totals, setTotals] = useState(initialStats);
-  // Latest list for the live-update handler (it runs outside render).
+  // Category / hashtag filter, applied on the server so it covers every page.
+  const [filter, setFilter] = useState<PhotoFilter>(null);
+  const [filtering, setFiltering] = useState(false);
+  const [facets, setFacets] = useState(initialFacets);
+  // Latest values for the live-update handler (it runs outside render).
   const photosRef = useRef(photos);
+  const filterRef = useRef(filter);
+  const filterRequest = useRef(0);
   useEffect(() => {
     photosRef.current = photos;
+    filterRef.current = filter;
   });
 
   /** Apply verified live changes to the list and the header totals. */
   function applyChanges(removed: Set<string>, added: Photo[]) {
     const prev = photosRef.current;
     const kept = removed.size ? prev.filter((p) => !removed.has(p.id)) : prev;
-    const fresh = added.filter((p) => !kept.some((k) => k.id === p.id));
+    const newRows = added.filter((p) => !kept.some((k) => k.id === p.id));
+    // Totals and facets count every new photo; the list only shows those
+    // that match the current filter.
+    const fresh = newRows.filter((p) => matches(p, filterRef.current));
     const removedCount = prev.length - kept.length;
-    if (fresh.length === 0 && removedCount === 0) return;
+    if (newRows.length === 0 && removedCount === 0) return;
     const known = new Set(prev.map((p) => p.guest_name?.trim().toLowerCase()).filter(Boolean));
-    const newNames = new Set(fresh.map((p) => p.guest_name?.trim().toLowerCase()).filter((n) => n && !known.has(n)));
+    const newNames = new Set(newRows.map((p) => p.guest_name?.trim().toLowerCase()).filter((n) => n && !known.has(n)));
     const next = fresh.length ? [...fresh, ...kept] : kept;
     photosRef.current = next;
     setPhotos(next);
-    setTotals((t) => ({ photos: Math.max(0, t.photos + fresh.length - removedCount), guests: t.guests + newNames.size }));
+    setTotals((t) => ({ photos: Math.max(0, t.photos + newRows.length - removedCount), guests: t.guests + newNames.size }));
+    if (newRows.some((p) => p.prompt_id || p.tags?.length)) {
+      setFacets((f) => ({
+        categories: [...new Set([...f.categories, ...newRows.map((p) => p.prompt_id).filter((c): c is string => Boolean(c))])],
+        tags: [...new Set([...f.tags, ...newRows.flatMap((p) => p.tags ?? [])])].slice(0, 12),
+      }));
+    }
+  }
+
+  /** Switch the album to a category / hashtag (or back to everything). */
+  async function changeFilter(next: PhotoFilter) {
+    const request = ++filterRequest.current;
+    setFilter(next);
+    setFiltering(true);
+    try {
+      const rows = await fetchFirstPage(eventId, next);
+      if (request !== filterRequest.current) return; // a newer filter won
+      photosRef.current = rows;
+      setPhotos(rows);
+      setHasMore(rows.length >= PHOTO_PAGE_SIZE);
+    } catch {
+      // Keep what's shown; the filter chip stays selected so they can retry.
+    } finally {
+      if (request === filterRequest.current) setFiltering(false);
+    }
   }
 
   async function loadMore() {
     const last = photos[photos.length - 1];
-    if (!hasMore || loadingMore || !last) return;
+    if (!hasMore || loadingMore || filtering || !last) return;
     setLoadingMore(true);
+    const request = filterRequest.current;
     try {
-      const older = await fetchOlderPhotos(eventId, { createdAt: last.created_at, id: last.id });
+      const older = await fetchOlderPhotos(eventId, { createdAt: last.created_at, id: last.id }, filter);
+      if (request !== filterRequest.current) return; // the filter changed meanwhile
       setPhotos((prev) => {
         const seen = new Set(prev.map((p) => p.id));
         return [...prev, ...older.filter((p) => !seen.has(p.id))];
@@ -133,10 +181,23 @@ export default function PhotoGallery({
       photos={photos}
       initialPhotoIds={initialPhotoIds}
       onPhotoRemoved={(id) => applyChanges(new Set([id]), [])}
+      onPhotoUpdated={(id, changes) => {
+        const next = photosRef.current.map((p) => (p.id === id ? { ...p, ...changes } : p));
+        photosRef.current = next;
+        setPhotos(next);
+        setFacets((f) => ({
+          categories: changes.prompt_id && !f.categories.includes(changes.prompt_id) ? [...f.categories, changes.prompt_id] : f.categories,
+          tags: [...new Set([...f.tags, ...changes.tags])].slice(0, 12),
+        }));
+      }}
       totals={totals}
       hasMore={hasMore}
       loadingMore={loadingMore}
       onLoadMore={loadMore}
+      filter={filter}
+      onFilterChange={changeFilter}
+      filtering={filtering}
+      facets={facets}
       {...albumProps}
     />
   );

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import type { Event, Photo } from "@/lib/types";
+import type { Event, Photo, PhotoFilter } from "@/lib/types";
 import { formatEventDate, type ValidDetails } from "@/lib/eventDetails";
 import EventCover from "@/components/EventCover";
 import EventInfoSheet from "@/components/EventInfoSheet";
@@ -12,8 +12,11 @@ import PlanSheet, { PlanCard, planUsageLine } from "@/components/PlanSheet";
 import { planMood } from "@/lib/plans";
 import type { AddOn, Plan, PlanStatus } from "@/lib/plans";
 import { photoSrc } from "@/lib/photoSrc";
-import { PROMPTS } from "@/lib/prompts";
-import { deleteMyPhoto, removePhotoAsHost } from "@/lib/uploadActions";
+import { categoriesFor, categoryLookup, type Category } from "@/lib/categories";
+import { tagsFor } from "@/lib/tags";
+import { deleteMyPhoto, removePhotoAsHost, updatePhotoDetails } from "@/lib/uploadActions";
+import HashtagChips from "@/components/HashtagChips";
+import PromptChips from "@/components/PromptChips";
 import { forgetMyPhoto, getGuestId, useMyPhotoIds } from "@/lib/guestId";
 import { rememberAlbum } from "@/lib/myAlbums";
 import { DEFAULT_THEME } from "@/lib/themes";
@@ -80,6 +83,20 @@ export type EventAlbumProps = {
   paymentsEnabled?: boolean;
   /** Open the plan sheet with this plan picked (?upgrade=, after creating). */
   initialUpgrade?: string | null;
+  /** Server filtering (0017): when set, `photos` is already the filtered list
+   * and changing the filter asks the parent to load it. Without it (/demo)
+   * the album filters the loaded photos itself. */
+  filter?: PhotoFilter;
+  onFilterChange?: (filter: PhotoFilter) => void;
+  /** A filtered first page is loading. */
+  filtering?: boolean;
+  /** Categories with photos and the top hashtags, across the whole album. */
+  facets?: { categories: string[]; tags: string[] };
+  /** /demo only: apply edited categories / hashtags to the page. */
+  onCategoriesSaved?: (categories: Category[]) => void;
+  onHashtagsSaved?: (hashtags: string[]) => void;
+  /** Apply a photo's edited category / hashtags to the album state. */
+  onPhotoUpdated?: (photoId: string, changes: { prompt_id: string | null; tags: string[] }) => void;
 };
 
 type View = "grid" | "feed";
@@ -105,11 +122,29 @@ export default function EventAlbum({
   onLoadMore,
   paymentsEnabled = false,
   initialUpgrade = null,
+  filter: filterProp = null,
+  onFilterChange,
+  filtering = false,
+  facets,
+  onCategoriesSaved,
+  onHashtagsSaved,
+  onPhotoUpdated,
 }: EventAlbumProps) {
   const { id: eventId, name: eventName, is_active: isActive, created_at: createdAt } = event;
   const theme = event.theme ?? DEFAULT_THEME;
   const [view, setView] = useState<View>("grid");
-  const [filter, setFilter] = useState<string | null>(null);
+  // Categories this album offers, and a lookup that also knows removed ones.
+  const categories = useMemo(() => categoriesFor(event), [event]);
+  const lookupCategory = useMemo(() => categoryLookup(categories), [categories]);
+  const hashtags = useMemo(() => tagsFor(event), [event]);
+  const [localFilter, setLocalFilter] = useState<PhotoFilter>(null);
+  const serverFiltered = Boolean(onFilterChange);
+  const filter: PhotoFilter = serverFiltered ? filterProp : localFilter;
+  function setFilter(next: PhotoFilter) {
+    if (serverFiltered) onFilterChange!(next);
+    else setLocalFilter(next);
+    setOpenId(null);
+  }
   const [openId, setOpenId] = useState<string | null>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
   // "Are you sure?" (Feedback round 1): staged-but-unshared photos are lost if
@@ -145,6 +180,11 @@ export default function EventAlbum({
   const tabsRef = useRef<HTMLDivElement>(null);
 
   const [removeTarget, setRemoveTarget] = useState<Photo | null>(null);
+  // Edit a photo's category / hashtags (host: any photo; guest: their own).
+  const [editTarget, setEditTarget] = useState<Photo | null>(null);
+  const [editCategory, setEditCategory] = useState<string | null>(null);
+  const [editTags, setEditTags] = useState<string[]>([]);
+  const [savingEdit, setSavingEdit] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
@@ -209,16 +249,29 @@ export default function EventAlbum({
     return () => io.disconnect();
   }, [hasMore, photos.length]);
 
-  const usedPrompts = useMemo(() => {
-    const used = new Set(photos.map((p) => p.prompt_id).filter(Boolean));
-    return PROMPTS.filter((p) => used.has(p.id));
-  }, [photos]);
+  // Filter circles: categories that have photos (whole album when the server
+  // sent facets, else the loaded photos), in the album's own order first.
+  const usedCategories = useMemo(() => {
+    const used = new Set<string>(facets?.categories ?? photos.map((p) => p.prompt_id).filter((id): id is string => Boolean(id)));
+    const ordered = categories.filter((c) => used.has(c.id));
+    const others = [...used].filter((id) => !categories.some((c) => c.id === id)).map(lookupCategory).filter((c): c is Category => Boolean(c));
+    return [...ordered, ...others];
+  }, [facets, photos, categories, lookupCategory]);
+  // Hashtag chips: the most used across the album (or the loaded photos).
+  const tagChips = useMemo(() => {
+    if (facets) return facets.tags;
+    const counts = new Map<string, number>();
+    photos.forEach((p) => p.tags?.forEach((t) => counts.set(t, (counts.get(t) ?? 0) + 1)));
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([t]) => t);
+  }, [facets, photos]);
 
-  const activeFilter = filter && usedPrompts.some((p) => p.id === filter) ? filter : null;
-  const visible = useMemo(
-    () => (activeFilter ? photos.filter((p) => p.prompt_id === activeFilter) : photos),
-    [photos, activeFilter]
-  );
+  const activeCategory = filter && "category" in filter ? filter.category : null;
+  const activeTag = filter && "tag" in filter ? filter.tag : null;
+  const visible = useMemo(() => {
+    if (serverFiltered || !filter) return photos;
+    return photos.filter((p) => ("category" in filter ? p.prompt_id === filter.category : p.tags?.includes(filter.tag)));
+  }, [photos, filter, serverFiltered]);
+  const filterLabel = activeCategory ? lookupCategory(activeCategory)?.label ?? "this category" : activeTag ? `#${activeTag}` : null;
   const freshIds = useMemo(
     () => new Set(photos.filter((p) => !initialPhotoIds.has(p.id)).map((p) => p.id)),
     [photos, initialPhotoIds]
@@ -229,6 +282,38 @@ export default function EventAlbum({
     setToast(message);
     if (toastTimer.current) clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setToast(null), 2400);
+  }
+
+  function startEdit(photo: Photo) {
+    setEditTarget(photo);
+    setEditCategory(photo.prompt_id && categories.some((c) => c.id === photo.prompt_id) ? photo.prompt_id : null);
+    setEditTags((photo.tags ?? []).filter((t) => hashtags.includes(t)));
+  }
+
+  async function saveEdit() {
+    const target = editTarget;
+    if (!target) return;
+    setSavingEdit(true);
+    let changes = { prompt_id: editCategory, tags: editTags };
+    if (!demo) {
+      const result = await updatePhotoDetails({
+        eventId,
+        photoId: target.id,
+        ...(canRemove ? { hostToken } : { guestId: getGuestId() }),
+        promptId: editCategory,
+        tags: editTags,
+      });
+      if (!result.ok) {
+        setSavingEdit(false);
+        notify(result.error);
+        return;
+      }
+      changes = { prompt_id: result.promptId, tags: result.tags };
+    }
+    onPhotoUpdated?.(target.id, changes);
+    setSavingEdit(false);
+    setEditTarget(null);
+    notify(demo ? "Updated on this page only (demo)" : "Photo updated");
   }
 
   async function removePhoto() {
@@ -574,9 +659,9 @@ export default function EventAlbum({
             </section>
           )}
 
-          {usedPrompts.length > 0 && (
+          {usedCategories.length > 0 && (
             <nav
-              aria-label="Filter by prompt"
+              aria-label="Filter by category"
               className="no-scrollbar mt-4 flex gap-3 overflow-x-auto px-3.5 py-1 lg:mt-10 lg:gap-8 lg:px-4"
             >
               <Highlight
@@ -584,19 +669,37 @@ export default function EventAlbum({
                 emoji="✦"
                 bg="var(--btn)"
                 color="var(--btn-ink)"
-                pressed={activeFilter === null}
+                pressed={filter === null}
                 onClick={() => setFilter(null)}
               />
-              {usedPrompts.map((p) => (
+              {usedCategories.map((c) => (
                 <Highlight
-                  key={p.id}
-                  label={promptShortLabel(p.id, p.label)}
-                  title={p.label}
-                  emoji={p.emoji}
-                  bg={`var(--prompt-bg, ${promptSwatch(p.id).bg})`}
-                  pressed={activeFilter === p.id}
-                  onClick={() => setFilter(activeFilter === p.id ? null : p.id)}
+                  key={c.id}
+                  label={promptShortLabel(c.id, c.label)}
+                  title={c.label}
+                  emoji={c.emoji}
+                  bg={`var(--prompt-bg, ${promptSwatch(c.id).bg})`}
+                  pressed={activeCategory === c.id}
+                  onClick={() => setFilter(activeCategory === c.id ? null : { category: c.id })}
                 />
+              ))}
+            </nav>
+          )}
+
+          {(tagChips.length > 0 || activeTag) && (
+            <nav aria-label="Filter by hashtag" className="no-scrollbar mt-3 flex gap-1.5 overflow-x-auto px-3.5 pb-1 lg:justify-center lg:px-4">
+              {[...(activeTag && !tagChips.includes(activeTag) ? [activeTag] : []), ...tagChips].map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  aria-pressed={activeTag === t}
+                  onClick={() => setFilter(activeTag === t ? null : { tag: t })}
+                  className={`flex h-9 shrink-0 items-center rounded-full border px-3.5 text-[13px] font-semibold transition-colors ${
+                    activeTag === t ? "border-btn bg-btn text-btn-ink" : "border-line-strong bg-surface text-ink-2 hover:bg-surface-3"
+                  }`}
+                >
+                  #{t}
+                </button>
               ))}
             </nav>
           )}
@@ -615,15 +718,40 @@ export default function EventAlbum({
             </TabButton>
           </div>
 
-          <div role="tabpanel" aria-label={view === "grid" ? "Grid" : "Feed"}>
-            {photos.length === 0 ? (
+          <div
+            role="tabpanel"
+            aria-label={view === "grid" ? "Grid" : "Feed"}
+            aria-busy={filtering}
+            className={`transition-opacity ${filtering ? "opacity-50" : ""}`}
+          >
+            {filter && filterLabel && (
+              <div className="flex items-center justify-between gap-3 px-3.5 pb-2 pt-3 lg:px-0">
+                <p className="min-w-0 truncate text-sm text-ink-2">
+                  {filtering ? <Spinner size={14} /> : null} Showing <span className="font-semibold text-ink">{filterLabel}</span>
+                </p>
+                <button type="button" onClick={() => setFilter(null)} className="h-9 shrink-0 rounded-full px-3 text-[13px] font-semibold text-ink-2 hover:bg-surface-3">
+                  Show all
+                </button>
+              </div>
+            )}
+            {photos.length === 0 && !filter ? (
               <EmptyState
                 mode={mode}
                 onAdd={openUpload}
                 onInvite={goToInvite}
               />
+            ) : visible.length === 0 && filter ? (
+              <p className="px-8 py-14 text-center text-[15px] text-ink-2">
+                {filtering ? "Loading…" : <>No photos in {filterLabel} yet.</>}
+              </p>
             ) : view === "grid" ? (
-              <GridView photos={visible} freshIds={freshIds} onOpen={(i) => setOpenId(visible[i].id)} onAdd={addAtEnd} />
+              <GridView
+                photos={visible}
+                freshIds={freshIds}
+                onOpen={(i) => setOpenId(visible[i].id)}
+                onAdd={addAtEnd}
+                lookupCategory={lookupCategory}
+              />
             ) : (
               <FeedView
                 photos={visible}
@@ -631,7 +759,13 @@ export default function EventAlbum({
                 onOpen={(i) => setOpenId(visible[i].id)}
                 onAdd={addAtEnd}
                 onRemove={removeEnabled ? setRemoveTarget : undefined}
+                onEdit={removeEnabled && onPhotoUpdated ? startEdit : undefined}
                 canRemove={canRemovePhoto}
+                lookupCategory={lookupCategory}
+                onTag={(tag) => {
+                  setFilter({ tag });
+                  tabsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                }}
               />
             )}
           </div>
@@ -665,7 +799,7 @@ export default function EventAlbum({
       {canUpload && isActive && (
         <AddPhotoFab
           onClick={openUpload}
-          hidden={uploadOpen || openIndex >= 0 || removeTarget !== null || editOpen || infoOpen || qrOpen || planOpen}
+          hidden={uploadOpen || openIndex >= 0 || removeTarget !== null || editTarget !== null || editOpen || infoOpen || qrOpen || planOpen}
         />
       )}
 
@@ -751,6 +885,8 @@ export default function EventAlbum({
             <UploadConsent>
             <PhotoUploadForm
               eventId={eventId}
+              categories={categories}
+              hashtags={hashtags}
               defaultName={isHost ? "Host" : undefined}
               hostToken={isHost && !demo ? hostToken : undefined}
               onStatusChange={setUploadStatus}
@@ -821,6 +957,10 @@ export default function EventAlbum({
           onDemoSave={onDemoEdit}
           onClose={() => setEditOpen(false)}
           onSaved={notify}
+          categories={categories}
+          onCategoriesSaved={onCategoriesSaved}
+          hashtags={hashtags}
+          onHashtagsSaved={onHashtagsSaved}
         />
       )}
 
@@ -831,11 +971,54 @@ export default function EventAlbum({
           onIndexChange={(i) => setOpenId(visible[i].id)}
           onClose={() => setOpenId(null)}
           onRemove={removeEnabled ? setRemoveTarget : undefined}
+          onEdit={removeEnabled && onPhotoUpdated ? startEdit : undefined}
           canRemove={canRemovePhoto}
           removeLabel={(p) => (canRemove ? "Remove photo" : isMine(p) ? "Delete my photo" : "Remove photo")}
-          paused={removeTarget !== null}
+          paused={removeTarget !== null || editTarget !== null}
+          lookupCategory={lookupCategory}
+          onTag={(tag) => {
+            setOpenId(null);
+            setFilter({ tag });
+            tabsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+          }}
         />
       )}
+
+      {/* Edit a photo's category / hashtags; after the viewer so it sits on top. */}
+      <Sheet
+        open={editTarget !== null}
+        onClose={() => !savingEdit && setEditTarget(null)}
+        title="Edit photo"
+      >
+        {editTarget && (
+          <div className="flex flex-col gap-5">
+            <div className="flex items-center gap-3">
+              <span className="relative h-[52px] w-[52px] shrink-0 overflow-hidden rounded-[12px] bg-surface-3">
+                <Image src={photoSrc(editTarget)} alt="" fill sizes="52px" className="object-cover" />
+              </span>
+              <p className="text-[15px] text-ink-2">Change the category and hashtags. Everyone sees the update.</p>
+            </div>
+            {categories.length === 0 && hashtags.length === 0 ? (
+              <p className="text-[15px] text-ink-2">This album has no categories or hashtags yet.</p>
+            ) : (
+              <>
+                <PromptChips categories={categories} selectedId={editCategory} onSelect={setEditCategory} />
+                <HashtagChips hashtags={hashtags} selected={editTags} onChange={setEditTags} disabled={savingEdit} />
+              </>
+            )}
+            <button
+              type="button"
+              onClick={saveEdit}
+              disabled={savingEdit}
+              aria-busy={savingEdit}
+              className="flex h-14 items-center justify-center gap-2.5 rounded-full bg-btn text-base font-semibold text-btn-ink transition-opacity hover:opacity-90 disabled:opacity-60"
+            >
+              {savingEdit && <Spinner />}
+              {savingEdit ? "Saving…" : "Save"}
+            </button>
+          </div>
+        )}
+      </Sheet>
 
       {/* Rendered after the story viewer so it sits on top of it. */}
       <Sheet

@@ -9,7 +9,11 @@ import { createSupabaseClient } from "@/lib/supabase/client";
 import { compressImage } from "@/lib/compressImage";
 import { MAX_UPLOAD_BYTES } from "@/lib/compressOptions";
 import { LIMITS, eventImageSrc, monogram, validateDetails, type EventImageKind, type ValidDetails } from "@/lib/eventDetails";
-import { finishEventImageUpload, removeEventImage, saveEventDetails, startEventImageUpload } from "@/lib/eventActions";
+import { finishEventImageUpload, removeEventImage, saveCategories, saveEventDetails, saveHashtags, startEventImageUpload } from "@/lib/eventActions";
+import { starterHashtags, validateHashtags } from "@/lib/tags";
+import HashtagEditor from "@/components/HashtagEditor";
+import { starterCategories, validateCategories, type Category } from "@/lib/categories";
+import CategoryEditor from "@/components/CategoryEditor";
 import EventTypePicker from "@/components/EventTypePicker";
 import type { EventTypeId } from "@/lib/eventTypes";
 import type { ThemeId } from "@/lib/themes";
@@ -35,12 +39,24 @@ export default function EditEventSheet({
   onDemoSave,
   onClose,
   onSaved,
+  categories: initialCategories,
+  onCategoriesSaved,
+  hashtags: initialHashtags,
+  onHashtagsSaved,
 }: {
   event: Event;
   hostToken?: string;
   onDemoSave?: (details: ValidDetails) => void;
   onClose: () => void;
   onSaved: (message: string) => void;
+  /** The album's current categories (lib/categories.ts → categoriesFor). */
+  categories: Category[];
+  /** /demo: apply edited categories to the page only. */
+  onCategoriesSaved?: (categories: Category[]) => void;
+  /** The album's current hashtags (lib/tags.ts → tagsFor). */
+  hashtags: string[];
+  /** /demo: apply edited hashtags to the page only. */
+  onHashtagsSaved?: (hashtags: string[]) => void;
 }) {
   const demo = !hostToken;
   const router = useRouter();
@@ -50,6 +66,12 @@ export default function EditEventSheet({
   const [note, setNote] = useState(event.note ?? "");
   const [theme, setTheme] = useState<ThemeId>(event.theme);
   const [links, setLinks] = useState<LinkRow[]>(event.links.length ? event.links : []);
+  const [categories, setCategories] = useState<Category[]>(initialCategories);
+  // Only saved (pinning the list) once the host actually changes it; until
+  // then the album follows the event type's starter set.
+  const categoriesChanged = JSON.stringify(categories) !== JSON.stringify(initialCategories);
+  const [hashtags, setHashtags] = useState<string[]>(initialHashtags);
+  const hashtagsChanged = JSON.stringify(hashtags) !== JSON.stringify(initialHashtags);
   const [saving, setSaving] = useState(false);
   const [busyImage, setBusyImage] = useState<EventImageKind | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -63,15 +85,25 @@ export default function EditEventSheet({
     const input = { name, theme, eventDate, note, links, eventType };
     const checked = validateDetails(input);
     if (!checked.ok) return setError(checked.error);
+    const checkedCategories = validateCategories(categories);
+    if (!checkedCategories.ok) return setError(checkedCategories.error);
+    const checkedHashtags = validateHashtags(hashtags);
+    if (!checkedHashtags.ok) return setError(checkedHashtags.error);
     if (!hostToken) {
       onDemoSave?.(checked.value);
+      if (categoriesChanged) onCategoriesSaved?.(checkedCategories.value);
+      if (hashtagsChanged) onHashtagsSaved?.(checkedHashtags.value);
       onSaved("Saved on this page only (demo)");
       return onClose();
     }
     setSaving(true);
     const result = await saveEventDetails(event.id, hostToken, input);
+    const catResult = result.ok && categoriesChanged ? await saveCategories(event.id, hostToken, checkedCategories.value) : result;
+    const tagResult = catResult.ok && hashtagsChanged ? await saveHashtags(event.id, hostToken, checkedHashtags.value) : catResult;
     setSaving(false);
     if (!result.ok) return setError(result.error);
+    if (!catResult.ok) return setError(catResult.error);
+    if (!tagResult.ok) return setError(tagResult.error);
     router.refresh();
     onSaved("Event details saved");
     onClose();
@@ -196,7 +228,19 @@ export default function EditEventSheet({
 
         <section aria-label="Type of event" className="flex flex-col gap-[7px]">
           <span className="text-sm font-medium">Type of event</span>
-          <EventTypePicker value={eventType} onChange={setEventType} />
+          <EventTypePicker
+            value={eventType}
+            onChange={(next) => {
+              setEventType(next);
+              // Still on the default list (never customised): follow the new type.
+              if (!categoriesChanged && !Array.isArray(event.categories) && !event.classic_categories) {
+                setCategories(starterCategories(next || null));
+              }
+              if (!hashtagsChanged && !Array.isArray(event.hashtags) && !event.classic_categories) {
+                setHashtags(starterHashtags(next || null));
+              }
+            }}
+          />
         </section>
 
         <label className="flex flex-col gap-[7px]">
@@ -269,6 +313,24 @@ export default function EditEventSheet({
                 <PlusIcon size={16} /> Add a link
               </button>
             )}
+          </div>
+        </section>
+
+        <section aria-label="Photo categories">
+          <Label hint="Guests can pick one when they upload, and the album gets a filter for each. Rename, remove or add your own.">
+            Photo categories <span className="font-normal text-ink-3">· up to 12</span>
+          </Label>
+          <div className="mt-2">
+            <CategoryEditor value={categories} onChange={setCategories} eventType={eventType} />
+          </div>
+        </section>
+
+        <section aria-label="Hashtags">
+          <Label hint="Chips guests can tap to add to their photo, e.g. #TeamBride. Tapping one in the album shows all its photos.">
+            Hashtags <span className="font-normal text-ink-3">· up to 8</span>
+          </Label>
+          <div className="mt-2">
+            <HashtagEditor value={hashtags} onChange={setHashtags} eventType={eventType} />
           </div>
         </section>
 

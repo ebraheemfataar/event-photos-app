@@ -3,10 +3,10 @@
 import { useState } from "react";
 import Image from "next/image";
 import type { Photo } from "@/lib/types";
-import { getPromptById } from "@/lib/prompts";
+import type { Category } from "@/lib/categories";
 import { photoSrc, thumbSrc } from "@/lib/photoSrc";
 import { avatarSwatch, initialOf, promptSwatch, timeAgo } from "@/lib/display";
-import { PlusIcon, TrashIcon } from "@/components/icons";
+import { PencilIcon, PlusIcon, TrashIcon } from "@/components/icons";
 
 type Common = {
   photos: Photo[];
@@ -15,6 +15,8 @@ type Common = {
   /** Shows an "add a photo" placeholder after the last photo. Pass it only
    * when the visitor can upload and every page of photos has loaded. */
   onAdd?: () => void;
+  /** Finds a photo's category (the album's list, then the library). */
+  lookupCategory: (id: string | null | undefined) => Category | undefined;
 };
 
 function altFor(photo: Photo) {
@@ -41,11 +43,11 @@ function LoadingImage({ src, alt, sizes, unoptimized = false }: { src: string; a
 }
 
 /** 3-column, 4:5 tiles, 2px gap, edge to edge on mobile. */
-export function GridView({ photos, freshIds, onOpen, onAdd }: Common) {
+export function GridView({ photos, freshIds, onOpen, onAdd, lookupCategory }: Common) {
   return (
     <div className="grid grid-cols-3 gap-0.5 lg:gap-1">
       {photos.map((photo, i) => {
-        const prompt = getPromptById(photo.prompt_id);
+        const prompt = lookupCategory(photo.prompt_id);
         const fresh = freshIds.has(photo.id);
         return (
           <button
@@ -66,14 +68,6 @@ export function GridView({ photos, freshIds, onOpen, onAdd }: Common) {
             {fresh && (
               <span className="absolute right-1.5 top-1.5 flex h-5 items-center rounded-full bg-white px-[7px] text-[10px] font-bold text-[#0E0E10]">
                 NEW
-              </span>
-            )}
-            {prompt && (
-              <span
-                aria-hidden="true"
-                className="absolute bottom-1.5 left-1.5 text-[13px] drop-shadow-[0_1px_2px_rgba(0,0,0,0.5)]"
-              >
-                {prompt.emoji}
               </span>
             )}
           </button>
@@ -101,15 +95,22 @@ export function FeedView({
   onAdd,
   onRemove,
   canRemove,
+  lookupCategory,
+  onTag,
+  onEdit,
 }: Common & {
+  /** Edit button (category / hashtags) wherever removing is allowed. */
+  onEdit?: (photo: Photo) => void;
   /** A remove button on posts (host: all; guest: their own). */
   onRemove?: (photo: Photo) => void;
   canRemove?: (photo: Photo) => boolean;
+  /** Tapping a hashtag under a post filters the album by it. */
+  onTag?: (tag: string) => void;
 }) {
   return (
     <div className="mx-auto flex w-full max-w-[470px] flex-col gap-3 pt-2.5 lg:gap-6">
       {photos.map((photo, i) => {
-        const prompt = getPromptById(photo.prompt_id);
+        const prompt = lookupCategory(photo.prompt_id);
         const avatar = avatarSwatch(photo.guest_name);
         return (
           <article key={photo.id} data-photo-id={photo.id} className={freshIds.has(photo.id) ? "arrive" : ""}>
@@ -139,6 +140,16 @@ export function FeedView({
                   <span className="truncate">{prompt.label}</span>
                 </span>
               )}
+              {onEdit && (canRemove?.(photo) ?? true) && (
+                <button
+                  type="button"
+                  onClick={() => onEdit(photo)}
+                  aria-label={`Edit category and hashtags of ${altFor(photo).toLowerCase()}`}
+                  className="-mr-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink-2 transition-colors hover:bg-surface-3 lg:mr-0"
+                >
+                  <PencilIcon size={18} />
+                </button>
+              )}
               {onRemove && (canRemove?.(photo) ?? true) && (
                 <button
                   type="button"
@@ -162,6 +173,27 @@ export function FeedView({
                 sizes="(min-width: 1024px) 470px, 100vw"
               />
             </button>
+            {photo.tags?.length > 0 && (
+              <div className="flex flex-wrap gap-x-2.5 gap-y-1 px-3.5 pt-2 lg:px-0">
+                {photo.tags.map((tag) =>
+                  onTag ? (
+                    <button
+                      key={tag}
+                      type="button"
+                      onClick={() => onTag(tag)}
+                      aria-label={`Show photos tagged ${tag}`}
+                      className="text-sm font-semibold text-ink-2 hover:text-ink hover:underline"
+                    >
+                      #{tag}
+                    </button>
+                  ) : (
+                    <span key={tag} className="text-sm font-semibold text-ink-2">
+                      #{tag}
+                    </span>
+                  )
+                )}
+              </div>
+            )}
           </article>
         );
       })}

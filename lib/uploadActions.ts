@@ -2,9 +2,10 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import { createServiceClient } from "@/lib/supabase/server";
-import { getPlans, isEventHost, isUuid } from "@/lib/data";
+import { getEvent, getPlans, isEventHost, isUuid } from "@/lib/data";
 import { planLimitsEnforced } from "@/lib/payments/config";
-import { getPromptById } from "@/lib/prompts";
+import { categoriesFor } from "@/lib/categories";
+import { pickTags, tagsFor } from "@/lib/tags";
 import { isExpired, photoCapOf } from "@/lib/plans";
 import { networkHash } from "@/lib/requestIp";
 import {
@@ -140,7 +141,10 @@ export async function finishPhotoUpload(input: {
   photoId: string;
   guestId: string;
   guestName?: string | null;
+  /** Category id; must be one of the album's current categories. */
   promptId?: string | null;
+  /** Hashtags tapped from the album's list; anything else is dropped. */
+  tags?: string[] | null;
 }): Promise<{ ok: true } | Failure> {
   const { eventId, photoId, guestId } = input ?? {};
   if (!isUuid(eventId) || !isUuid(photoId) || !isUuid(guestId)) return { ok: false, error: "Something's off with this upload." };
@@ -173,7 +177,10 @@ export async function finishPhotoUpload(input: {
   }
 
   const name = String(input.guestName ?? "").trim().slice(0, MAX_GUEST_NAME) || null;
-  const prompt = input.promptId && getPromptById(input.promptId) ? input.promptId : null;
+  const wantsTags = Array.isArray(input.tags) && input.tags.length > 0;
+  const event = input.promptId || wantsTags ? await getEvent(eventId) : null;
+  const prompt = event && categoriesFor(event).some((c) => c.id === input.promptId) ? String(input.promptId) : null;
+  const tags = event && wantsTags ? pickTags(input.tags, tagsFor(event)) : [];
 
   // Claim the ticket first so a replayed finish can't insert twice.
   const { data: claimed } = await supabase
@@ -201,6 +208,7 @@ export async function finishPhotoUpload(input: {
     content_type: ticket.content_type,
     guest_name: name,
     prompt_id: prompt,
+    tags,
     guest_hash: ticket.guest_hash,
     by_host: ticket.by_host,
   });
@@ -259,6 +267,36 @@ export async function removePhotoAsHost(input: { eventId: string; photoId: strin
     .maybeSingle();
   if (!photo) return { ok: true }; // already gone
   return removePhotoRow(photo.id, photo.storage_path, photo.thumb_path);
+}
+
+/** Change a photo's category and hashtags after it was shared. The host can
+ * edit any photo (host token); a guest only the photos they shared from this
+ * phone (guest hash), like "Delete my photo". Only the album's current
+ * categories / hashtags are accepted. Returns the saved values. */
+export async function updatePhotoDetails(input: {
+  eventId: string;
+  photoId: string;
+  hostToken?: string;
+  guestId?: string;
+  promptId: string | null;
+  tags: string[];
+}): Promise<{ ok: true; promptId: string | null; tags: string[] } | Failure> {
+  const { eventId, photoId, hostToken, guestId } = input ?? {};
+  if (!isUuid(eventId) || !isUuid(photoId)) return { ok: false, error: "Couldn't update that photo." };
+  const asHost = hostToken ? await isEventHost(eventId, hostToken) : false;
+  if (!asHost && !isUuid(guestId)) return { ok: false, error: "You can only edit photos you shared from this phone." };
+
+  const event = await getEvent(eventId);
+  if (!event) return { ok: false, error: "Couldn't update that photo." };
+  const promptId = input.promptId && categoriesFor(event).some((c) => c.id === input.promptId) ? String(input.promptId) : null;
+  const tags = pickTags(input.tags, tagsFor(event));
+
+  let query = createServiceClient().from("photos").update({ prompt_id: promptId, tags }).eq("id", photoId).eq("event_id", eventId);
+  if (!asHost) query = query.eq("guest_hash", hashGuest(guestId!));
+  const { data, error } = await query.select("id");
+  if (error) return { ok: false, error: "Couldn't update that photo. Try again." };
+  if (!data?.length) return { ok: false, error: "You can only edit photos you shared from this phone." };
+  return { ok: true, promptId, tags };
 }
 
 async function removePhotoRow(id: string, storagePath: string, thumbPath: string | null): Promise<{ ok: true } | Failure> {

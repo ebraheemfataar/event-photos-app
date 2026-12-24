@@ -13,7 +13,7 @@ deleted. Related: [PRICING.md](PRICING.md), [ROADMAP.md](ROADMAP.md),
 - [ ] **Terms & privacy review:** have `/terms` (refund policy, Consumer Protection Act, ECT Act cooling-off) and `/privacy` (POPIA) reviewed; update `UPDATED` in both pages. The privacy page should name the responsible party (your legal / company name and address) once you know which entity runs Snap & Share.
 - [ ] **PayFast live account:** verified and activated; in PayFast → Settings → Developer Settings set a **passphrase**; note the live merchant id / key.
 - [ ] **Sandbox dress rehearsal on a Vercel preview:** sandbox `PAYFAST_*` vars on the **Preview** environment only, create a throwaway album, upgrade, "Complete Payment" — it should come back upgraded by itself (real ITN). Delete the album from `/admin` afterwards.
-- [ ] **Thumbnails / big albums / migrations:** confirm production has migrations up to **0016** (`supabase/migrations/`). 0016 (photo-based plans, event type, card text) must run **before** deploying the code that uses it.
+- [ ] **Thumbnails / big albums / migrations:** confirm production has migrations up to **0017** (`supabase/migrations/`). 0016 (photo-based plans, event type, card text) and 0017 (categories, hashtags) must run **before** deploying the code that uses them.
 
 ## Launch day (in this order)
 
