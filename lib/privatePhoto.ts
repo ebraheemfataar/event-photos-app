@@ -26,6 +26,11 @@ export function isPrivateKey(photoId: string, key: unknown): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+/** Every photo gets its private address (the host of a closed album). */
+export function withAllPrivateKeys(photos: Photo[]): Photo[] {
+  return photos.map((p) => ({ ...p, private_key: privateKey(p.id) }));
+}
+
 /** Adds the private address key to photos on hidden days. Only call this for
  * viewers allowed to see them (the host, or the uploader for their own). */
 export function withPrivateKeys(photos: Photo[], hiddenDays: string[]): Photo[] {

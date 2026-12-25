@@ -113,9 +113,11 @@ const SECTIONS: LegalSection[] = [
     body: (
       <>
         <p>
-          Each album is kept for the period of its plan, shown in the host&apos;s &ldquo;Your plan&rdquo; screen. After that date the album,
-          its photos and its files are <strong>permanently deleted</strong> and can&apos;t be recovered. Download anything you want to keep
-          before then, or extend the album with an upgrade or the &ldquo;Keep for 1 more year&rdquo; extra.
+          Each album is kept for the period of its plan, shown in the host&apos;s &ldquo;Your plan&rdquo; screen. On that date the album
+          closes: guests can no longer open it, and only the host can, to download the photos or keep it longer. Seven days later the
+          album, its photos and its files are <strong>permanently deleted</strong> and can&apos;t be recovered. Download anything you want
+          to keep before then, or extend the album with an upgrade or the &ldquo;Keep for 1 more year&rdquo; extra. If you give us an email
+          address, we remind you 7 days and 1 day before the album closes.
         </p>
         <p>Albums made before plans existed are kept for at least 90 days after paid plans launch.</p>
       </>

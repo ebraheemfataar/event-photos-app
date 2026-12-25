@@ -27,6 +27,7 @@ export default async function AdminEmailsPage() {
       msg: expiryReminderEmail({
         albumName: "Sam & Alex's Wedding",
         expiresAt: "2026-11-27T10:00:00Z",
+        deletesAt: "2026-12-04T10:00:00Z",
         daysLeft: 7,
         photos: 412,
         hostUrl: "https://example.com/host/…",
@@ -37,6 +38,7 @@ export default async function AdminEmailsPage() {
       msg: expiryReminderEmail({
         albumName: "Sam & Alex's Wedding",
         expiresAt: "2026-11-21T10:00:00Z",
+        deletesAt: "2026-11-28T10:00:00Z",
         daysLeft: 1,
         photos: 412,
         hostUrl: "https://example.com/host/…",

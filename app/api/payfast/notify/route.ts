@@ -104,13 +104,16 @@ export async function POST(request: Request) {
   // Apply it to the album.
   const { data: event } = await supabase
     .from("events")
-    .select("id, name, plan, created_at, expires_at, extra_photos, legacy_uncapped")
+    .select("id, name, plan, created_at, expires_at, extra_photos, legacy_uncapped, host_email")
     .eq("id", purchase.event_id)
     .maybeSingle();
   if (event) {
     const [plans, addOns] = await Promise.all([getPlans(), getAddOns()]);
     const item: PurchaseItem = { kind: purchase.kind, id: purchase.item };
-    const patch = effectsOf(event, plans, addOns, item);
+    const patch: Record<string, unknown> = { ...effectsOf(event, plans, addOns, item) };
+    // The receipt address also gets expiry reminders, unless the host set
+    // one on the album already (0020).
+    if (!event.host_email && purchase.email) patch.host_email = purchase.email;
     if (Object.keys(patch).length) await supabase.from("events").update(patch).eq("id", event.id);
 
     if (purchase.email) {

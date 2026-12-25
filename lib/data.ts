@@ -3,7 +3,7 @@ import { cache } from "react";
 import { createServiceClient } from "@/lib/supabase/server";
 import type { AlbumFacets, Event, Photo, PhotoFilter } from "@/lib/types";
 import { isDayId } from "@/lib/eventDays";
-import { planStatus, type AddOn, type Plan, type PlanStatus } from "@/lib/plans";
+import { isExpired, planStatus, type AddOn, type Plan, type PlanStatus } from "@/lib/plans";
 import { normalizeTag } from "@/lib/tags";
 
 // Server-side reads. Each function takes the id from the URL / caller and
@@ -20,6 +20,7 @@ const PHOTO_COLUMNS = "id, event_id, storage_path, guest_name, content_type, pro
 
 import { PHOTO_PAGE_SIZE } from "@/lib/paging";
 import type { ZipPhoto } from "@/lib/albumZip";
+import { maskEmail } from "@/lib/hostEmail";
 export { PHOTO_PAGE_SIZE };
 
 export const EVENT_COLUMNS =
@@ -261,15 +262,23 @@ export async function getPhotoFile(
   if (!isUuid(photoId)) return null;
   const { data } = await createServiceClient()
     .from("photos")
-    .select("storage_path, content_type, thumb_path, event_day, events(hidden_days)")
+    .select("storage_path, content_type, thumb_path, event_day, events(hidden_days, expires_at)")
     .eq("id", photoId)
-    .maybeSingle<{ storage_path: string; content_type: string | null; thumb_path: string | null; event_day: string; events: { hidden_days: string[] | null } | null }>();
+    .maybeSingle<{
+      storage_path: string;
+      content_type: string | null;
+      thumb_path: string | null;
+      event_day: string;
+      events: { hidden_days: string[] | null; expires_at: string | null } | null;
+    }>();
   if (!data) return null;
   return {
     storage_path: data.storage_path,
     content_type: data.content_type,
     thumb_path: data.thumb_path,
-    hidden: (data.events?.hidden_days ?? []).includes(data.event_day),
+    // Hidden day, or the whole album has closed (past expires_at, in its
+    // grace period): only the private address works.
+    hidden: (data.events?.hidden_days ?? []).includes(data.event_day) || isExpired(data.events?.expires_at ?? null),
   };
 }
 
@@ -312,4 +321,11 @@ export async function getStoredSizes(eventId: string): Promise<Map<string, numbe
     if (data.length < 1000) break;
   }
   return sizes;
+}
+
+/** The host's reminder address, masked, for the host page only. */
+export async function getHostEmailHint(eventId: string): Promise<string | null> {
+  if (!isUuid(eventId)) return null;
+  const { data } = await createServiceClient().from("events").select("host_email").eq("id", eventId).maybeSingle<{ host_email: string | null }>();
+  return maskEmail(data?.host_email ?? null);
 }

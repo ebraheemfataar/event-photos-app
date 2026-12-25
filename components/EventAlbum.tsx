@@ -44,6 +44,8 @@ import UploadConsent from "@/components/UploadConsent";
 import QRCodeCard from "@/components/QRCodeCard";
 import Sheet from "@/components/Sheet";
 import DownloadAlbumSheet, { DownloadCard } from "@/components/DownloadAlbum";
+import { ClosedBanner, RemindersCard } from "@/components/AlbumExpiry";
+import { isExpired } from "@/lib/plans";
 import AddPhotoFab from "@/components/AddPhotoFab";
 import Spinner from "@/components/Spinner";
 import StoryViewer from "@/components/StoryViewer";
@@ -103,6 +105,10 @@ export type EventAlbumProps = {
   paymentsEnabled?: boolean;
   /** Open the plan sheet with this plan picked (?upgrade=, after creating). */
   initialUpgrade?: string | null;
+  /** Host only: the reminder address, masked ("j***@gmail.com"), or null. */
+  hostEmailHint?: string | null;
+  /** Open a sheet straight away (links in the reminder email: ?download=1, ?keep=1). */
+  initialSheet?: "download" | "plan" | null;
   /** Server filtering (0017): when set, `photos` is already the filtered list
    * and changing the filter asks the parent to load it. Without it (/demo)
    * the album filters the loaded photos itself. */
@@ -146,6 +152,8 @@ export default function EventAlbum({
   onLoadMore,
   paymentsEnabled = false,
   initialUpgrade = null,
+  hostEmailHint = null,
+  initialSheet = null,
   filter: filterProp = null,
   onFilterChange,
   filtering = false,
@@ -157,7 +165,9 @@ export default function EventAlbum({
   onReload,
 }: EventAlbumProps) {
   const router = useRouter();
-  const { id: eventId, name: eventName, is_active: isActive, created_at: createdAt } = event;
+  const { id: eventId, name: eventName, created_at: createdAt } = event;
+  // A closed album (past its expiry date) shows as closed, not Live.
+  const isActive = event.is_active && !isExpired(event.expires_at);
   const theme = event.theme ?? DEFAULT_THEME;
   const [view, setView] = useState<View>("grid");
   // Categories this album offers, and a lookup that also knows removed ones.
@@ -223,13 +233,16 @@ export default function EventAlbum({
   const [removing, setRemoving] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
-  const [downloadOpen, setDownloadOpen] = useState(false);
-  const [planOpen, setPlanOpen] = useState(Boolean(initialUpgrade && paymentsEnabled));
+  const [downloadOpen, setDownloadOpen] = useState(initialSheet === "download");
+  const [planOpen, setPlanOpen] = useState(Boolean(initialUpgrade && paymentsEnabled) || initialSheet === "plan");
 
   const isHost = mode === "host";
   // Hosts add photos too (same upload path and RLS as guests); a visitor with
   // a wrong host token ("viewer") can't.
-  const canUpload = mode === "guest" || mode === "host";
+  // Closed (past expires_at, grace period before deletion): only the host
+  // gets here, and uploads are refused, so no "Add photos".
+  const closed = isHost && isExpired(event.expires_at);
+  const canUpload = (mode === "guest" || mode === "host") && !closed;
   // "Add a photo" placeholder after the last photo — only once every page has
   // loaded (otherwise it would sit in the middle) and while uploads are open.
   const addAtEnd = canUpload && isActive && !hasMore ? openUpload : undefined;
@@ -245,7 +258,7 @@ export default function EventAlbum({
   // The editor also opens on /demo?as=host, saving to that page only.
   const showEdit = canEdit || (isHost && demo && Boolean(onDemoEdit));
   // Nudge the host to add a cover until they do (guests see the monogram).
-  const needsCover = canEdit && !event.cover_path;
+  const needsCover = canEdit && !event.cover_path && !closed;
   const eventDate = formatEventDate(event.event_date, event.event_end_date);
   // Multi-day events (0018/0019): the days, their names, hidden flags and
   // today (South African). Guests never see days the host hid.
@@ -601,14 +614,16 @@ export default function EventAlbum({
       </>
     ) : isHost ? (
       <>
-        <button
-          type="button"
-          onClick={openUpload}
-          className="flex h-11 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-btn px-4 text-sm font-semibold text-btn-ink transition-opacity hover:opacity-90 active:scale-[0.97] lg:flex-none lg:gap-2 lg:px-5"
-        >
-          <PlusIcon size={17} />
-          Add photos
-        </button>
+        {canUpload && (
+          <button
+            type="button"
+            onClick={openUpload}
+            className="flex h-11 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-btn px-4 text-sm font-semibold text-btn-ink transition-opacity hover:opacity-90 active:scale-[0.97] lg:flex-none lg:gap-2 lg:px-5"
+          >
+            <PlusIcon size={17} />
+            Add photos
+          </button>
+        )}
         {showEdit && (
           <button
             type="button"
@@ -664,7 +679,7 @@ export default function EventAlbum({
             Add photos
           </SideItem>
         )}
-        {isHost && (
+        {isHost && !closed && (
           <SideItem onClick={goToInvite} icon={<QrIcon size={22} />}>
             QR &amp; sharing
           </SideItem>
@@ -838,6 +853,12 @@ export default function EventAlbum({
             </div>
           </section>
 
+          {closed && event.expires_at && (
+            <div className="mx-3.5 mt-4 lg:mx-8 lg:mt-8">
+              <ClosedBanner expiresAt={event.expires_at} onDownload={() => setDownloadOpen(true)} onKeep={() => setPlanOpen(true)} />
+            </div>
+          )}
+
           {isHost && planStatus && (
             <div className="mx-3.5 mt-4 lg:mx-8 lg:mt-8">
               <PlanCard
@@ -845,6 +866,12 @@ export default function EventAlbum({
                 onOpen={() => setPlanOpen(true)}
                 isTopPlan={!planStatus.legacy && plans.length > 0 && plans[plans.length - 1].id === planStatus.planId}
               />
+            </div>
+          )}
+
+          {isHost && hostToken && !closed && planStatus && !planStatus.legacy && planStatus.expiresAt && (
+            <div className="mx-3.5 mt-3 lg:mx-8">
+              <RemindersCard eventId={eventId} hostToken={hostToken} hint={hostEmailHint} expiresAt={planStatus.expiresAt} onNotify={notify} />
             </div>
           )}
 
@@ -867,7 +894,7 @@ export default function EventAlbum({
             </div>
           )}
 
-          {isHost && (
+          {isHost && !closed && (
             <section
               id="invite"
               tabIndex={-1}
@@ -1147,7 +1174,7 @@ export default function EventAlbum({
         <BarItem active={view === "grid"} onClick={() => showView("grid")} icon={<AlbumIcon size={24} filled={view === "grid"} />}>
           Album
         </BarItem>
-        {isHost && (
+        {isHost && !closed && (
           <button
             type="button"
             onClick={goToInvite}

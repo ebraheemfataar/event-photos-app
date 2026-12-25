@@ -1,6 +1,7 @@
 "use server";
 
 import { headers } from "next/headers";
+import { isValidEmail, maskEmail } from "@/lib/hostEmail";
 import { createServiceClient } from "@/lib/supabase/server";
 import { getAddOns, getPlans, isEventHost, isUuid } from "@/lib/data";
 import { payfastConfig } from "@/lib/payments/config";
@@ -16,7 +17,6 @@ import type { Event } from "@/lib/types";
 // it only shows the purchase's status.
 
 type Failure = { ok: false; error: string };
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 async function origin(): Promise<string> {
   const h = await headers();
@@ -38,7 +38,7 @@ export async function startCheckout(input: {
     return { ok: false, error: "Only the host can upgrade. Open your private host link." };
   }
   const email = String(input?.email ?? "").trim();
-  if (!EMAIL_RE.test(email) || email.length > 254) return { ok: false, error: "Add an email address for your receipt." };
+  if (!isValidEmail(email)) return { ok: false, error: "Add an email address for your receipt." };
 
   const supabase = createServiceClient();
   const { data: event } = await supabase
@@ -96,12 +96,6 @@ export type PurchaseDetails = {
     expiresAt: string | null;
   } | null;
 };
-
-function maskEmail(email: string | null): string | null {
-  if (!email) return null;
-  const [user, domain] = email.split("@");
-  return domain ? `${user.slice(0, 1)}***@${domain}` : null;
-}
 
 /** For the return page (/pay/done). The purchase id is the key: random, and
  * only known to the buyer and PayFast. Returns no host link and no full email. */

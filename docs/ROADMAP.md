@@ -23,7 +23,7 @@ every phase are in [`docs/design/snap-share-v4-spec.html`](design/snap-share-v4-
 | **A** | **Admin portal** (developer: all albums, close, delete, stats) | 🔧 Built (migration 0012) | M |
 | 8 | Reports & moderation | Planned | M |
 | 9 | Event location | Planned | S–M |
-| **E** | **Before an album expires:** reminders, "Download all" ZIP, grace period | Planned | M |
+| **E** | **Before an album expires:** reminders, "Download all" ZIP, grace period | 🔧 Built (migration 0020; emails send once Resend is set up) | M |
 | **F** | **Feedback round 1** (Dec 2026): POPIA gaps, exit warning, categories + tags, multi-day events; nice-to-haves parked | Planned | S–M |
 | **T** | **Event themes + event details** (cover, poster, date, note, links, link previews, table tent) | ✅ Shipped (`d8ca440`, migration 0008) | M |
 | **$A–D** | **Monetisation** — see [PRICING.md](PRICING.md) | A ✅ shipped; B 🔧 built (0015, off until launch); C–D planned | L |
@@ -242,7 +242,7 @@ Screens and code are ready; only the account is missing.
 - ✅ Templates: receipt and expiry reminders (7 days / 1 day) in `lib/emailTemplates.ts`, previewed at `/admin/emails`; the receipt is sent from the verified ITN.
 - To do: create a Resend account, verify a domain (DNS records), set `RESEND_API_KEY` + `EMAIL_FROM` on Vercel; then add the reminder sending to the daily expiry job (`app/api/cron/expire`). Needs a domain of our own first (also for a proper web address).
 
-## Before an album expires · Size M · planned
+## Before an album expires · Size M · 🔧 built
 
 Idea (2026-11-20): an album's deletion date should never come as a surprise,
 and it's a natural moment to offer "keep it longer". Builds on what exists:
@@ -250,10 +250,10 @@ the expiry reminder email template (`/admin/emails`) and the daily expiry
 job (`app/api/cron/expire`), which already knows which albums are due.
 
 Order to build in:
-1. **Host email for free albums.** Today the email is only asked for at checkout, so free hosts can't be reminded. Add an optional "Email me before my album is deleted" on the host page (and possibly at creation). Stored like `events.host_email`, never shown on pages. Host accounts (Phase 7) replace this later.
+1. **Host email for free albums.** 🔧 Built (migration 0020): a "Email me before my album closes" card under the plan card on the host page (`RemindersCard`, `saveHostEmail`, host-token checked) sets `events.host_email`; the page only ever shows it masked ("s***@example.co.za"), with Change / Turn off. A first payment fills it from the receipt address if the host hasn't set one.
 2. **"Download all photos" (ZIP) on the host page.** 🔧 Built: a "Download all photos" card on the host page (and "Download all" in the desktop sidebar) opens a sheet; `app/host/[id]/download` (host token checked) streams a ZIP made on the fly with `client-zip`, photos stored as-is, a few fetched ahead, nothing extra kept in storage. Albums over 500 photos come in parts ("Part 2 · photos 501–1,000") so each finishes inside the 300 s limit. Multi-day albums get a folder per day; files are named by SA time and guest; hidden days are included (host only). Rules in `lib/albumZip.ts`; tests: `tests/download.spec.ts`. Still to check on production with a really big album (see LAUNCH.md).
-3. **Reminder emails at 7 days and 1 day** before deletion, from the daily job, each with **Download all photos** and **Keep it longer** (the "Keep 1 more year" add-on or an upgrade). Never attach the photos: emails cap out around 25–40 MB, so it's always a link. Needs Resend (see Email below).
-4. **Grace period:** after the expiry date, hide the album for ~7 days before deleting it for good, so a host who missed the emails can still download or pay to keep it. Costs a week of storage.
+3. **Reminder emails at 7 days and 1 day** before the album closes. 🔧 Built (0020): the daily job claims due albums atomically (`claim_expiry_reminders`: once per expiry date, re-arms when the album is extended; a failed send is retried the next day) and sends `expiryReminderEmail` with **Download all photos** (`?download=1`) and **Keep it longer** (`?keep=1`) buttons, which open those sheets on the host page. Never attaches photos. Sends nothing until Resend is set up.
+4. **Grace period.** 🔧 Built: on its expiry date an album **closes** (`GRACE_DAYS` = 7, `lib/plans.ts`): guests and wrong host links see "<name> has closed" (`AlbumClosed`), their Server Functions return nothing and plain photo addresses 404; the host still sees everything (private photo addresses), with a red banner ("deleted for good on …", Download all photos / Keep it longer), no uploads, no invite. The daily job deletes only albums closed more than 7 days ago. Terms and privacy updated. Tests: `tests/expiry.spec.ts`.
 5. **Later:** push notifications. They need the site installable as an app (PWA), and iPhone support is limited, so email comes first. The host page already shows the countdown, amber in the last week.
 
 To decide: `PRICING.md` lists "ZIP export" as a future top-plan feature. Proposal: "download everything before deletion" is **free on every plan** (trust; POPIA leans towards letting people take their data), while paid plans keep extras such as full-resolution originals and a live slideshow.

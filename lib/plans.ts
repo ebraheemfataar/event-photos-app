@@ -99,3 +99,26 @@ export function formatRand(cents: number): string {
 export function isExpired(expiresAt: string | null, now = Date.now()): boolean {
   return expiresAt !== null && new Date(expiresAt).getTime() <= now;
 }
+
+/** Grace period (Before an album expires): when an album reaches expires_at
+ * it closes (guests lose access, no uploads) and is deleted GRACE_DAYS later,
+ * so a host who missed the reminders can still download or keep it. */
+export const GRACE_DAYS = 7;
+
+/** When a closed album is deleted for good, or null if it never is. */
+export function deletesAt(expiresAt: string | null): string | null {
+  if (expiresAt === null) return null;
+  return new Date(new Date(expiresAt).getTime() + GRACE_DAYS * DAY).toISOString();
+}
+
+/** Closed but not yet deleted: only the host can still open it. */
+export function isInGrace(expiresAt: string | null, now = Date.now()): boolean {
+  const del = deletesAt(expiresAt);
+  return isExpired(expiresAt, now) && del !== null && new Date(del).getTime() > now;
+}
+
+/** Whole days until the album is deleted for good (0 on the last day). */
+export function daysUntilDeleted(expiresAt: string | null, now = Date.now()): number | null {
+  const del = deletesAt(expiresAt);
+  return del === null ? null : Math.max(0, Math.ceil((new Date(del).getTime() - now) / DAY));
+}

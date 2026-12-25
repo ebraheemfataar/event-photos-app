@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import type { AddOn, Plan, PlanStatus } from "@/lib/plans";
-import { formatRand, photosNearlyFull, planMood, upgradePriceCents } from "@/lib/plans";
+import { formatRand, isExpired, photosNearlyFull, planMood, upgradePriceCents } from "@/lib/plans";
 import Sheet from "@/components/Sheet";
 import Spinner from "@/components/Spinner";
 import { startCheckout } from "@/lib/checkoutActions";
@@ -30,7 +30,9 @@ export function planSummary(s: PlanStatus): string {
   const time =
     s.expiresAt === null
       ? "kept forever"
-      : s.priceCents > 0
+      : isExpired(s.expiresAt)
+        ? "closed"
+        : s.priceCents > 0
         ? `kept to ${shortDate(s.expiresAt)}`
         : s.daysLeft === 1
           ? "1 day left"
@@ -42,7 +44,8 @@ export function planSummary(s: PlanStatus): string {
 export function planUsageLine(s: PlanStatus): string {
   if (s.legacy) return "Early album · no limit";
   const guests = photoUsage(s);
-  const time = s.expiresAt === null ? "kept forever" : s.daysLeft === 1 ? "1 day left" : `${s.daysLeft} days left`;
+  const time =
+    s.expiresAt === null ? "kept forever" : isExpired(s.expiresAt) ? "closed" : s.daysLeft === 1 ? "1 day left" : `${s.daysLeft} days left`;
   return `${guests} · ${time}`;
 }
 
@@ -485,7 +488,7 @@ function UsageCard({ status: s }: { status: PlanStatus }) {
         ) : (
           <Stat
             value={s.daysLeft === 1 ? "1 day left" : `${s.daysLeft} days left`}
-            label={`Deleted on ${shortDate(s.expiresAt)}`}
+            label={`Closes on ${shortDate(s.expiresAt)}`}
             warn={s.daysLeft !== null && s.daysLeft <= 7}
           />
         )}

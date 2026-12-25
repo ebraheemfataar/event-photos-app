@@ -148,11 +148,12 @@ test.describe("end-to-end", () => {
     await expect(page.getByRole("button", { name: /^Plan: Early album · no limit$/ }).first()).toBeVisible();
   });
 
-  test("uploads stop once an album is past its deletion date", async ({ page }) => {
+  test("uploads stop once an album is past its expiry date", async ({ page }) => {
     const ev = await newEvent(`Expired upload ${Date.now()}`);
-    await service().from("events").update({ expires_at: new Date(Date.now() - 60_000).toISOString() }).eq("id", ev.id);
     await page.setViewportSize({ width: 390, height: 844 });
+    // Expires while the page is open: the server refuses the upload.
     await page.goto(ev.guestUrl);
+    await service().from("events").update({ expires_at: new Date(Date.now() - 60_000).toISOString() }).eq("id", ev.id);
     await page.getByRole("button", { name: "Add photos" }).first().click();
     await page.locator('input[type="file"][multiple]').setInputFiles({ name: "p.jpg", mimeType: "image/jpeg", buffer: await makeJpeg(page) });
     await page.getByRole("button", { name: "Share photo" }).click();

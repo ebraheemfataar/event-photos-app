@@ -77,7 +77,8 @@ const SECTIONS: LegalSection[] = [
           <strong>For payments:</strong> applying the plan you bought, sending your receipt, and keeping the records tax law requires.
         </li>
         <li>
-          <strong>To remind you</strong> before a paid album is deleted, so you can download or keep it.
+          <strong>To remind you</strong> before your album closes and is deleted, so you can download or keep it: only if you give us an
+          email address for that (on the album, or when paying). You can turn reminders off on the album at any time.
         </li>
       </ul>
     ),
@@ -129,8 +130,8 @@ const SECTIONS: LegalSection[] = [
     body: (
       <>
         <p>
-          An album, its photos, names and files are kept for the period of its plan (shown to the host) and then{" "}
-          <strong>permanently deleted</strong>. A photo that the host or its owner deletes disappears from the album straight away, and
+          An album, its photos, names and files are kept for the period of its plan (shown to the host). Then the album closes to
+          guests, and seven days later it is <strong>permanently deleted</strong>, including the host&apos;s reminder email address. A photo that the host or its owner deletes disappears from the album straight away, and
           its file is deleted from storage at the same time (a copy someone&apos;s browser already loaded can stay cached for up to an hour).
         </p>
         <p>Payment records are kept for as long as tax law requires (currently five years), even after the album is deleted.</p>

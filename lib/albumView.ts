@@ -1,12 +1,14 @@
 import "server-only";
 import { getAlbumFacets, getAlbumStats, getEvent, getEventPhotos, isEventHost } from "@/lib/data";
 import { buildDays, liveDay } from "@/lib/eventDays";
-import { withPrivateKeys } from "@/lib/privatePhoto";
+import { withAllPrivateKeys, withPrivateKeys } from "@/lib/privatePhoto";
+import { isExpired } from "@/lib/plans";
 import type { Event, Photo, PhotoFilter } from "@/lib/types";
 
 // What a visitor may see of an album (event days, 0019): the host sees every
 // day; guests don't see days the host hid (except their own photos, fetched
-// separately with fetchOwnHiddenPhotos).
+// separately with fetchOwnHiddenPhotos). Once an album closes (past
+// expires_at, in its grace period) only the host can open it.
 
 export function skipDaysFor(event: Pick<Event, "hidden_days">, isHost: boolean): string[] {
   return isHost ? [] : event.hidden_days ?? [];
@@ -14,8 +16,9 @@ export function skipDaysFor(event: Pick<Event, "hidden_days">, isHost: boolean):
 
 /** Photos as this visitor should get them: hosts get private addresses for
  * photos on hidden days. */
-export function forViewer(photos: Photo[], event: Pick<Event, "hidden_days">, isHost: boolean): Photo[] {
-  return isHost ? withPrivateKeys(photos, event.hidden_days ?? []) : photos;
+export function forViewer(photos: Photo[], event: Pick<Event, "hidden_days" | "expires_at">, isHost: boolean): Photo[] {
+  if (!isHost) return photos;
+  return isExpired(event.expires_at) ? withAllPrivateKeys(photos) : withPrivateKeys(photos, event.hidden_days ?? []);
 }
 
 /** While a multi-day event is on, the album opens on today. */
@@ -37,10 +40,12 @@ export async function loadAlbum(event: Event, isHost: boolean) {
   return { photos: forViewer(photos, event, isHost), stats, facets, filter };
 }
 
-/** For Server Functions: the event plus whether the caller holds its host token. */
+/** For Server Functions: the event plus whether the caller holds its host
+ * token. Null for guests of a closed album. */
 export async function resolveViewer(eventId: string, hostToken: unknown): Promise<{ event: Event; isHost: boolean } | null> {
   const event = await getEvent(eventId);
   if (!event) return null;
   const isHost = typeof hostToken === "string" && hostToken ? await isEventHost(event.id, hostToken) : false;
+  if (!isHost && isExpired(event.expires_at)) return null;
   return { event, isHost };
 }
