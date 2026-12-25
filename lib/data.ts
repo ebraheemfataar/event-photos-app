@@ -19,6 +19,7 @@ export function isUuid(value: unknown): value is string {
 const PHOTO_COLUMNS = "id, event_id, storage_path, guest_name, content_type, prompt_id, tags, created_at, thumb_path, event_day";
 
 import { PHOTO_PAGE_SIZE } from "@/lib/paging";
+import type { ZipPhoto } from "@/lib/albumZip";
 export { PHOTO_PAGE_SIZE };
 
 export const EVENT_COLUMNS =
@@ -270,4 +271,45 @@ export async function getPhotoFile(
     thumb_path: data.thumb_path,
     hidden: (data.events?.hidden_days ?? []).includes(data.event_day),
   };
+}
+
+/** Every stored photo of an album, oldest first, for the host's "Download
+ * all photos" ZIP (hidden days included: only the host downloads). Paged in
+ * 1,000s because PostgREST caps a response at 1,000 rows. Seed / demo rows
+ * (full https URLs) aren't in storage and are left out. */
+export async function getPhotosForZip(eventId: string): Promise<ZipPhoto[]> {
+  if (!isUuid(eventId)) return [];
+  const all: ZipPhoto[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await createServiceClient()
+      .from("photos")
+      .select("id, storage_path, content_type, guest_name, created_at, event_day")
+      .eq("event_id", eventId)
+      .order("created_at", { ascending: true })
+      .order("id", { ascending: true })
+      .range(from, from + 999);
+    if (error || !data) break;
+    all.push(...data.filter((p) => !p.storage_path.startsWith("https://")));
+    if (data.length < 1000) break;
+  }
+  return all;
+}
+
+/** Stored file sizes (bytes) for an album's top folder, keyed by storage
+ * path, for the "Download all" size and ZIP Content-Length. Listed in pages
+ * of 1,000. Photos missing from the map just mean "size unknown". */
+export async function getStoredSizes(eventId: string): Promise<Map<string, number>> {
+  const sizes = new Map<string, number>();
+  if (!isUuid(eventId)) return sizes;
+  const bucket = createServiceClient().storage.from("event-photos");
+  for (let offset = 0; ; offset += 1000) {
+    const { data, error } = await bucket.list(eventId, { limit: 1000, offset, sortBy: { column: "name", order: "asc" } });
+    if (error || !data) break;
+    for (const f of data) {
+      const size = (f.metadata as { size?: unknown } | null)?.size;
+      if (typeof size === "number") sizes.set(`${eventId}/${f.name}`, size);
+    }
+    if (data.length < 1000) break;
+  }
+  return sizes;
 }

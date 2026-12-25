@@ -43,6 +43,7 @@ import PhotoUploadForm, { type UploadStatus } from "@/components/PhotoUploadForm
 import UploadConsent from "@/components/UploadConsent";
 import QRCodeCard from "@/components/QRCodeCard";
 import Sheet from "@/components/Sheet";
+import DownloadAlbumSheet, { DownloadCard } from "@/components/DownloadAlbum";
 import AddPhotoFab from "@/components/AddPhotoFab";
 import Spinner from "@/components/Spinner";
 import StoryViewer from "@/components/StoryViewer";
@@ -53,6 +54,7 @@ import {
   AlbumIcon,
   ArrowRightIcon,
   CameraIcon,
+  DownloadIcon,
   FeedIcon,
   GridIcon,
   ImagesIcon,
@@ -221,6 +223,7 @@ export default function EventAlbum({
   const [removing, setRemoving] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
+  const [downloadOpen, setDownloadOpen] = useState(false);
   const [planOpen, setPlanOpen] = useState(Boolean(initialUpgrade && paymentsEnabled));
 
   const isHost = mode === "host";
@@ -671,6 +674,11 @@ export default function EventAlbum({
             Edit event
           </SideItem>
         )}
+        {isHost && hostToken && photoTotal > 0 && (
+          <SideItem onClick={() => setDownloadOpen(true)} icon={<DownloadIcon size={21} />}>
+            Download all
+          </SideItem>
+        )}
         {isHost && planStatus && (
           <SideItem onClick={() => setPlanOpen(true)} icon={<PlanIcon size={22} />}>
             <span className="min-w-0 leading-tight">
@@ -878,6 +886,12 @@ export default function EventAlbum({
                 cardText={event.card_text}
               />
             </section>
+          )}
+
+          {isHost && hostToken && photoTotal > 0 && (
+            <div className="mx-3.5 mt-4 lg:mx-8 lg:mt-6">
+              <DownloadCard photoTotal={photoTotal} onOpen={() => setDownloadOpen(true)} />
+            </div>
           )}
 
           {/* Multi-day: the day rail, sticky while scrolling (phones; the
@@ -1251,6 +1265,17 @@ export default function EventAlbum({
           />
         )}
       </Sheet>
+
+      {isHost && hostToken && (
+        <DownloadAlbumSheet
+          open={downloadOpen}
+          onClose={() => setDownloadOpen(false)}
+          eventId={eventId}
+          hostToken={hostToken}
+          multiDay={multiDay}
+          hasHiddenDays={multiDay && (event.hidden_days ?? []).length > 0}
+        />
+      )}
 
       {isHost && planStatus && (
         <PlanSheet
