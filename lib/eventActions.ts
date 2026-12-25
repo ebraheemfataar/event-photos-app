@@ -2,7 +2,7 @@
 
 import { randomUUID } from "node:crypto";
 import { createServiceClient } from "@/lib/supabase/server";
-import { getEvent, isEventHost, isUuid } from "@/lib/data";
+import { getEvent, getPlanStatus, isEventHost, isUuid } from "@/lib/data";
 import { cleanHiddenDays, eventDays, isDayId } from "@/lib/eventDays";
 import { validateDetails, type DetailsInput, type EventImageKind } from "@/lib/eventDetails";
 import { validateCardText } from "@/lib/cardText";
@@ -29,7 +29,10 @@ const IMAGE_TYPES: Record<string, string> = {
 
 export async function saveEventDetails(eventId: string, hostToken: string, input: DetailsInput): Promise<Result> {
   if (!(await isEventHost(eventId, hostToken))) return NOT_HOST;
-  const checked = validateDetails(input);
+  // Day limits (0021) may not add up to more than the album's photo limit.
+  const event = input?.dayLimits !== undefined ? await getEvent(eventId) : null;
+  const cap = event ? ((await getPlanStatus(event))?.photoCap ?? null) : null;
+  const checked = validateDetails(input, cap);
   if (!checked.ok) return checked;
   const { error } = await createServiceClient().from("events").update(checked.value).eq("id", eventId);
   return error ? { ok: false, error: "Couldn't save. Try again." } : { ok: true };

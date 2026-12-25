@@ -21,7 +21,7 @@ every phase are in [`docs/design/snap-share-v4-spec.html`](design/snap-share-v4-
 | **7a** | **"Your albums on this device"** (no login stopgap for My events) | 🔧 Built | S |
 | 7 | Host accounts, My events, settings, team | Planned | L |
 | **A** | **Admin portal** (developer: all albums, close, delete, stats) | 🔧 Built (migration 0012) | M |
-| 8 | Reports & moderation | Planned | M |
+| 8 | Reports & moderation | Started: guest list, remove all, block (🔧 0021) | M |
 | 9 | Event location | Planned | S–M |
 | **E** | **Before an album expires:** reminders, "Download all" ZIP, grace period | 🔧 Built (migration 0020; emails send once Resend is set up) | M |
 | **F** | **Feedback round 1** (Dec 2026): POPIA gaps, exit warning, categories + tags, multi-day events; nice-to-haves parked | Planned | S–M |
@@ -204,6 +204,7 @@ Boards: *Host sign-in & events — mobile/web*, *Host tab bar + settings*, *Web 
 
 Boards: *Photo limit per guest*, *Guest — consent, delete own, report, limits*, *Host — keep album, view-only link, reports*, *Access … review*.
 
+- 🔧 **Guest list, remove all, block** (built, migration 0021): the host taps the guest count to see everyone who's posted, grouped by phone (`photos.guest_hash`; the hash never reaches the page, only an HMAC key), with names used, photo count and last post. A guest's page shows their photos, **Remove all N photos** (confirm) and **Block from posting** (`blocked_guests`; uploads refused at start and finish, they can still look; by browser, never by network: a venue shares one Wi-Fi). Older photos without a guest id are grouped by name: removable, not blockable. `lib/guestActions.ts`, `components/GuestList.tsx`; tests: `tests/guests.spec.ts`.
 - **Photos per guest** (10 / 25 / 50 / none), "N left" counter in the upload screen, "Ask for 10 more" → host/helper approves. (Builds on 2c's limits.)
 - **Report** a photo/comment (reason + note) → hidden for the reporter at once; 3 reports → hidden for everyone until reviewed.
 - **Review queue:** Keep / Remove / Block guest (block revokes the pass).
@@ -266,6 +267,8 @@ From showing the app at the Empower Capabilities course. Suggested order: 1 → 
 2. **"Are you sure?" before losing photos (S).** 🔧 Built: closing the upload sheet (✕, Escape, backdrop) with photos staged asks "Discard N photos?" (Keep editing / Discard); a running upload carries on if the sheet closes; the browser's leave-page prompt shows while photos are staged or uploading (`PhotoUploadForm` reports `onStatusChange` to `EventAlbum`).
 3. **Categories + hashtags (M), one feature.** 🔧 Built (migration 0017): starter categories per event type (wedding, corporate/expo, birthday…), hosts rename / remove / add their own (max 12) in Edit event; guests pick one when uploading; hashtags are host-set chips (starters per event type, max 8) that guests tap — no typing (changed after feedback); category circles + tag chips filter the album on the server (all pages); category and tags sit under the photo (feed, viewer), never over it. Albums from before keep the original prompts and get no hashtags (`classic_categories`). Decisions: hosts can add their own categories and hashtags; one category per photo. In-app tags only: pulling Instagram hashtags needs approved business API access. Tests: `tests/categories.spec.ts`.
 4. **Multi-day events (S–M).** 🔧 Built (migrations 0018 + 0019, redesigned from `docs/design/Snap & Share multi-day events.html`): "When is it?" with One day / Several days (up to 14) and optional day names in the create form and Edit event; a day rail of cards (today outlined, future days dashed, compact cards + "Jump to a day" past 7 days) that filters on the server and combines with categories / hashtags; the album opens on today while the event is on; "All days" groups the grid by day, the feed gets day cards and a sticky day bar; the viewer shows day segments, a day menu and the time; the info sheet has an itinerary; desktop has a Days sidebar. Each photo stores its day (`photos.event_day`, South African); the host can pick the day when adding photos and move a photo to another day. Hosts can hide a day from guests: guests don't see its photos (the plain photo address 404s) except their own ("Your photos from today"), until the host shows it. Per-person access (only some people see some days) still belongs to Phase 6. Tests: `tests/multi-day.spec.ts`.
+
+5. **Photo limit per day (S–M).** 🔧 Built (migration 0021): optional "Max photos" per day in Edit event (`events.day_limits`; blank = no limit), "Split N evenly", a running total that can't exceed the plan (`validateDayLimits`, checked in the browser and in `saveEventDetails`). When today is full, guests' uploads are refused ("Today's photos are full"); the host isn't held to it. The host sees "24/166" on day cards (amber from 80%) and "112 of 166 photos · full" in the day header; guests never see the limits. Tests: `tests/guests.spec.ts`.
 
 ### Nice to have (later)
 

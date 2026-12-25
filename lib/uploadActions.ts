@@ -9,7 +9,7 @@ import { pickTags, tagsFor } from "@/lib/tags";
 import { isExpired, photoCapOf } from "@/lib/plans";
 import { networkHash } from "@/lib/requestIp";
 import { hashGuest } from "@/lib/guestHash";
-import { eventDays, isDayId } from "@/lib/eventDays";
+import { eventDays, isDayId, todayInSA } from "@/lib/eventDays";
 import {
   ALBUM_MAX_PHOTOS,
   GUEST_UPLOADS_PER_HOUR,
@@ -52,9 +52,17 @@ export async function startPhotoUpload(input: {
   const supabase = createServiceClient();
   const { data: event } = await supabase
     .from("events")
-    .select("id, is_active, expires_at, plan, extra_photos, legacy_uncapped")
+    .select("id, is_active, expires_at, plan, extra_photos, legacy_uncapped, day_limits")
     .eq("id", eventId)
-    .maybeSingle();
+    .maybeSingle<{
+      id: string;
+      is_active: boolean;
+      expires_at: string | null;
+      plan: string;
+      extra_photos: number;
+      legacy_uncapped: boolean;
+      day_limits: Record<string, number> | null;
+    }>();
   if (!event) return { ok: false, error: "This album doesn't exist." };
   if (!event.is_active) return { ok: false, error: "This album is closed to new photos." };
   if (isExpired(event.expires_at)) return { ok: false, error: "This album has expired and is closed to new photos." };
@@ -73,6 +81,36 @@ export async function startPhotoUpload(input: {
 
   // The host is never rate-limited as a guest (and never counts as one).
   if (!byHost) {
+    // Blocked by the host (0021): this browser can still look, not post.
+    const { data: blocked } = await supabase
+      .from("blocked_guests")
+      .select("guest_hash")
+      .eq("event_id", eventId)
+      .eq("guest_hash", guestHash)
+      .maybeSingle();
+    if (blocked) return { ok: false, error: "The host has turned off posting from this phone. You can still look at the album." };
+
+    // Per-day photo limit (0021): guests' photos land on today (SA). The
+    // host set the limit, so the host isn't held to it. Uploads under way
+    // count too, like the album limit.
+    const today = todayInSA();
+    const dayLimit = event.day_limits?.[today];
+    if (typeof dayLimit === "number") {
+      const [{ count: onDay }, { count: pending }] = await Promise.all([
+        supabase.from("photos").select("id", { count: "exact", head: true }).eq("event_id", eventId).eq("event_day", today),
+        supabase
+          .from("upload_tickets")
+          .select("photo_id", { count: "exact", head: true })
+          .eq("event_id", eventId)
+          .eq("by_host", false)
+          .is("finished_at", null)
+          .gte("created_at", new Date(Date.now() - TICKET_TTL_MS).toISOString()),
+      ]);
+      if ((onDay ?? 0) + (pending ?? 0) >= dayLimit) {
+        return { ok: false, error: "Today's photos are full. The host can make room for more." };
+      }
+    }
+
     if ((await count("guest_hash", guestHash, since)) >= GUEST_UPLOADS_PER_HOUR) {
       return { ok: false, error: "You've shared a lot in the last hour. Take a breather and try again a bit later." };
     }
@@ -167,6 +205,15 @@ export async function finishPhotoUpload(input: {
     Date.now() - new Date(ticket.created_at).getTime() > TICKET_TTL_MS
   ) {
     return { ok: false, error: "That upload expired. Try again." };
+  }
+  if (!ticket.by_host) {
+    const { data: blocked } = await supabase
+      .from("blocked_guests")
+      .select("guest_hash")
+      .eq("event_id", eventId)
+      .eq("guest_hash", ticket.guest_hash)
+      .maybeSingle();
+    if (blocked) return { ok: false, error: "The host has turned off posting from this phone. You can still look at the album." };
   }
 
   // Read only the first bytes and check it really is the image it claims.

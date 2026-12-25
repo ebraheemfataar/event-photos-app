@@ -24,7 +24,7 @@ import { maskEmail } from "@/lib/hostEmail";
 export { PHOTO_PAGE_SIZE };
 
 export const EVENT_COLUMNS =
-  "id, name, is_active, created_at, theme, event_date, event_end_date, day_names, hidden_days, note, cover_path, poster_path, links, plan, expires_at, extra_photos, legacy_uncapped, event_type, card_text, categories, classic_categories, hashtags";
+  "id, name, is_active, created_at, theme, event_date, event_end_date, day_names, hidden_days, day_limits, note, cover_path, poster_path, links, plan, expires_at, extra_photos, legacy_uncapped, event_type, card_text, categories, classic_categories, hashtags";
 
 /** All plans, cheapest first. Limits live only in the `plans` table (0011). */
 export const getPlans = cache(async (): Promise<Plan[]> => {
@@ -328,4 +328,46 @@ export async function getHostEmailHint(eventId: string): Promise<string | null> 
   if (!isUuid(eventId)) return null;
   const { data } = await createServiceClient().from("events").select("host_email").eq("id", eventId).maybeSingle<{ host_email: string | null }>();
   return maskEmail(data?.host_email ?? null);
+}
+
+// ---------------------------------------------------------------------------
+// Guest list (0021), host only. Callers check the host token first.
+
+export type GuestListRow = {
+  guest_hash: string | null;
+  name_key: string | null;
+  is_host: boolean;
+  names: string[];
+  photos: number;
+  last_at: string;
+  latest_photo: string;
+};
+
+export async function getGuestList(eventId: string): Promise<GuestListRow[]> {
+  if (!isUuid(eventId)) return [];
+  const { data } = await createServiceClient().rpc("event_guest_list", { p_event_id: eventId });
+  return (data as GuestListRow[] | null) ?? [];
+}
+
+export async function getBlockedGuests(eventId: string): Promise<{ guest_hash: string; label: string | null; blocked_at: string }[]> {
+  if (!isUuid(eventId)) return [];
+  const { data } = await createServiceClient()
+    .from("blocked_guests")
+    .select("guest_hash, label, blocked_at")
+    .eq("event_id", eventId)
+    .order("blocked_at", { ascending: false });
+  return data ?? [];
+}
+
+const normName = (n: string | null) => (n ?? "").trim().toLowerCase();
+
+/** One guest's photos, newest first (up to 500): by browser, or, for older
+ * photos without one, by the name they typed. */
+export async function getGuestPhotos(eventId: string, who: { guestHash: string } | { nameKey: string }): Promise<Photo[]> {
+  if (!isUuid(eventId)) return [];
+  let query = createServiceClient().from("photos").select(PHOTO_COLUMNS).eq("event_id", eventId).eq("by_host", false);
+  query = "guestHash" in who ? query.eq("guest_hash", who.guestHash) : query.is("guest_hash", null);
+  const { data } = await query.order("created_at", { ascending: false }).order("id", { ascending: false }).limit(500).returns<Photo[]>();
+  const rows = data ?? [];
+  return "nameKey" in who ? rows.filter((p) => normName(p.guest_name) === who.nameKey) : rows;
 }

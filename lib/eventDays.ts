@@ -189,6 +189,8 @@ export type DayInfo = {
   status: DayStatus;
   /** "today", "tomorrow", "in 2 days"… (null for days long past). */
   relative: string | null;
+  /** The host's photo limit for the day (0021), or null for none. */
+  limit: number | null;
 };
 
 type DayEvent = {
@@ -196,6 +198,7 @@ type DayEvent = {
   event_end_date?: string | null;
   day_names?: Record<string, string> | null;
   hidden_days?: string[] | null;
+  day_limits?: Record<string, number> | null;
 };
 
 /** Every day of a multi-day event with its name, hidden flag and status
@@ -212,6 +215,7 @@ export function buildDays(event: DayEvent, today: string = todayInSA()): DayInfo
       hidden: hidden.has(day),
       status: day < today ? "past" : day === today ? "today" : "future",
       relative: relativeDay(day, today),
+      limit: typeof event.day_limits?.[day] === "number" ? event.day_limits[day] : null,
     };
   });
 }
@@ -243,4 +247,49 @@ export function daySuggestions(eventType: string | null | undefined): string[] {
 export function formatShortRange(start: string, end: string): string {
   const sameMonth = start.slice(0, 7) === end.slice(0, 7);
   return `${sameMonth ? formatDayChip(start) : formatShortDate(start)} – ${formatShortDate(end)}`;
+}
+
+// ---------------------------------------------------------------------------
+// Per-day photo limits (0021): optional, set by the host in Edit event.
+
+export const DAY_LIMIT_MAX = 100_000;
+
+/** Keeps whole numbers ≥ 1 for the event's own days; blanks mean "no limit".
+ * With a plan cap, the limits together may not exceed it. */
+export function validateDayLimits(
+  input: unknown,
+  days: string[],
+  cap: number | null
+): { ok: true; value: Record<string, number> | null } | { ok: false; error: string } {
+  if (input == null) return { ok: true, value: null };
+  if (typeof input !== "object" || Array.isArray(input)) return { ok: false, error: "Those day limits don't look right." };
+  const value: Record<string, number> = {};
+  for (const day of days) {
+    const raw = (input as Record<string, unknown>)[day];
+    if (raw === undefined || raw === null || raw === "") continue;
+    const n = typeof raw === "number" ? raw : Number(String(raw).trim());
+    if (!Number.isInteger(n) || n < 1 || n > DAY_LIMIT_MAX) {
+      return { ok: false, error: `The photo limit for ${formatShortDate(day)} must be a whole number of 1 or more.` };
+    }
+    value[day] = n;
+  }
+  const total = Object.values(value).reduce((a, b) => a + b, 0);
+  if (cap !== null && total > cap) {
+    return { ok: false, error: `The day limits add up to ${total.toLocaleString("en-GB")}, more than this album's ${cap.toLocaleString("en-GB")} photos.` };
+  }
+  return { ok: true, value: Object.keys(value).length ? value : null };
+}
+
+/** "Split evenly": the cap shared across the days, earlier days getting the
+ * leftover one by one (500 over 3 days → 167, 167, 166). */
+export function splitEvenly(days: string[], cap: number): Record<string, number> {
+  if (days.length === 0 || cap < days.length) return {};
+  const base = Math.floor(cap / days.length);
+  const extra = cap % days.length;
+  return Object.fromEntries(days.map((d, i) => [d, base + (i < extra ? 1 : 0)]));
+}
+
+/** True once a day has used 80% of its limit (the host is warned). */
+export function dayNearlyFull(photos: number, limit: number | null): boolean {
+  return limit !== null && photos >= Math.ceil(limit * 0.8);
 }

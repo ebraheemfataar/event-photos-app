@@ -19,6 +19,8 @@ export type Event = {
   day_names: Record<string, string> | null;
   /** Days the host hid from guests (0019). */
   hidden_days: string[];
+  /** Photo limit per day (0021), keyed by date; null = no limits. */
+  day_limits: Record<string, number> | null;
   note: string | null;
   cover_path: string | null;
   poster_path: string | null;

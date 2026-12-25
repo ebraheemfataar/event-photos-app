@@ -44,6 +44,7 @@ import UploadConsent from "@/components/UploadConsent";
 import QRCodeCard from "@/components/QRCodeCard";
 import Sheet from "@/components/Sheet";
 import DownloadAlbumSheet, { DownloadCard } from "@/components/DownloadAlbum";
+import GuestListSheet from "@/components/GuestList";
 import { ClosedBanner, RemindersCard } from "@/components/AlbumExpiry";
 import { isExpired } from "@/lib/plans";
 import AddPhotoFab from "@/components/AddPhotoFab";
@@ -234,6 +235,7 @@ export default function EventAlbum({
   const [infoOpen, setInfoOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [downloadOpen, setDownloadOpen] = useState(initialSheet === "download");
+  const [guestsOpen, setGuestsOpen] = useState(false);
   const [planOpen, setPlanOpen] = useState(Boolean(initialUpgrade && paymentsEnabled) || initialSheet === "plan");
 
   const isHost = mode === "host";
@@ -264,7 +266,8 @@ export default function EventAlbum({
   // today (South African). Guests never see days the host hid.
   const [today] = useState(() => todayInSA());
   const allDays = useMemo(() => buildDays(event, today), [event, today]);
-  const days = useMemo(() => (isHost ? allDays : allDays.filter((d) => !d.hidden)), [allDays, isHost]);
+  // Guests don't see hidden days, or the host's per-day photo limits (0021).
+  const days = useMemo(() => (isHost ? allDays : allDays.filter((d) => !d.hidden).map((d) => ({ ...d, limit: null }))), [allDays, isHost]);
   const multiDay = allDays.length > 0;
   const todayInfo = liveDay(days);
   const dayByDate = useMemo(() => new Map(allDays.map((d) => [d.day, d])), [allDays]);
@@ -803,7 +806,9 @@ export default function EventAlbum({
               <EventCover event={event} live={isActive} size={88} showAddHint={needsCover} beckon={!coverTapped} onClick={openCover} />
               <dl className="grid flex-1 grid-cols-3 text-center">
                 <Stat label="Photos">{photoTotal.toLocaleString("en-GB")}</Stat>
-                <Stat label="Guests">{guestTotal.toLocaleString("en-GB")}</Stat>
+                <Stat label="Guests" onClick={isHost && hostToken && !demo ? () => setGuestsOpen(true) : undefined}>
+                  {guestTotal.toLocaleString("en-GB")}
+                </Stat>
                 <Stat label="Status">{statusNode}</Stat>
               </dl>
             </div>
@@ -829,10 +834,21 @@ export default function EventAlbum({
                   <dd className="font-semibold">{photoTotal.toLocaleString("en-GB")}</dd>
                   <dt>photos</dt>
                 </div>
-                <div className="flex gap-1.5">
-                  <dd className="font-semibold">{guestTotal.toLocaleString("en-GB")}</dd>
-                  <dt>guests</dt>
-                </div>
+                {isHost && hostToken && !demo ? (
+                  <div>
+                    <dt className="sr-only">Guests</dt>
+                    <dd>
+                      <button type="button" onClick={() => setGuestsOpen(true)} aria-label={`${guestTotal} guests: see who's posted`} className="flex gap-1.5 hover:underline">
+                        <span className="font-semibold">{guestTotal.toLocaleString("en-GB")}</span> guests
+                      </button>
+                    </dd>
+                  </div>
+                ) : (
+                  <div className="flex gap-1.5">
+                    <dd className="font-semibold">{guestTotal.toLocaleString("en-GB")}</dd>
+                    <dt>guests</dt>
+                  </div>
+                )}
                 <div className="font-semibold">
                   <dt className="sr-only">Status</dt>
                   <dd>{statusNode}</dd>
@@ -1293,6 +1309,10 @@ export default function EventAlbum({
         )}
       </Sheet>
 
+      {isHost && hostToken && !demo && (
+        <GuestListSheet open={guestsOpen} onClose={() => setGuestsOpen(false)} eventId={eventId} hostToken={hostToken} onNotify={notify} />
+      )}
+
       {isHost && hostToken && (
         <DownloadAlbumSheet
           open={downloadOpen}
@@ -1350,6 +1370,7 @@ export default function EventAlbum({
           hashtags={hashtags}
           onHashtagsSaved={onHashtagsSaved}
           dayStats={dayStats}
+          photoCap={planStatus?.photoCap ?? null}
         />
       )}
 
@@ -1529,7 +1550,22 @@ function formatTimeOf(ts: string): string {
   return formatTimeSA(ts) ?? "";
 }
 
-function Stat({ label, children }: { label: string; children: ReactNode }) {
+function Stat({ label, children, onClick }: { label: string; children: ReactNode; onClick?: () => void }) {
+  if (onClick) {
+    return (
+      <div>
+        <dt className="sr-only">{label}</dt>
+        <dd>
+          <button type="button" onClick={onClick} aria-label={`${label}: see who's posted`} className="flex w-full flex-col items-center rounded-xl transition-colors active:bg-surface-3">
+            <span className="text-xl font-semibold tracking-[-0.03em]">{children}</span>
+            <span aria-hidden="true" className="mono text-[10px] text-ink-3 underline decoration-dotted underline-offset-2">
+              {label}
+            </span>
+          </button>
+        </dd>
+      </div>
+    );
+  }
   return (
     <div className="flex flex-col-reverse items-center">
       <dt className="mono text-[10px] text-ink-3">{label}</dt>

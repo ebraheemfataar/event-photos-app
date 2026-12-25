@@ -7,7 +7,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import Image from "next/image";
 import type { DayInfo } from "@/lib/eventDays";
-import { formatDayChip, formatDayHeading, formatShortDate } from "@/lib/eventDays";
+import { dayNearlyFull, formatDayChip, formatDayHeading, formatShortDate } from "@/lib/eventDays";
 import type { DayStat, Photo } from "@/lib/types";
 import { thumbSrc } from "@/lib/photoSrc";
 import { CalendarIcon, CheckIcon, CloseIcon, EyeIcon, EyeOffIcon, GridIcon, LockIcon } from "@/components/icons";
@@ -191,7 +191,10 @@ function DayCard({
   wide: boolean;
 }) {
   const future = info.status === "future";
-  const sub = future && info.relative ? `${formatDayChip(info.day)} · ${info.relative}` : `${formatDayChip(info.day)} · ${n(count)}`;
+  // Host with a day limit (0021): "24/166", amber from 80%.
+  const used = info.limit !== null ? `${n(count)}/${n(info.limit)}` : n(count);
+  const near = dayNearlyFull(count, info.limit);
+  const sub = future && info.relative && count === 0 ? `${formatDayChip(info.day)} · ${info.relative}` : `${formatDayChip(info.day)} · ${used}`;
   return (
     <RailCard
       selected={selected}
@@ -213,7 +216,7 @@ function DayCard({
         ) : null}
       </span>
       <span className="mt-1 block truncate text-[15px] font-bold leading-tight">{info.label}</span>
-      <span className={`block truncate text-[12px] ${selected ? "opacity-70" : "text-ink-3"}`}>{sub}</span>
+      <span className={`block truncate text-[12px] ${selected ? "opacity-70" : near ? "font-semibold text-warn-ink" : "text-ink-3"}`}>{sub}</span>
     </RailCard>
   );
 }
@@ -311,6 +314,10 @@ export function DayHeader({
   let line = `${photosLabel(photos)} · ${guestsLabel(guests)}`;
   if (today) line = `${photosLabel(photos)} so far · ${guestsLabel(guests)}`;
   if (future && photos === 0) line = info.relative === "tomorrow" ? "Starts tomorrow" : `Starts ${info.relative ?? "soon"}`;
+  if (isHost && info.limit !== null) {
+    line = line.replace(photosLabel(photos), `${n(photos)} of ${n(info.limit)} photos`);
+    if (photos >= info.limit) line += " · full: guests can't add more this day";
+  }
   if (info.hidden && isHost) line += " · only you and each uploader can see them";
   return (
     <div className="flex items-start justify-between gap-3 px-3.5 pb-3 pt-4 lg:px-0">

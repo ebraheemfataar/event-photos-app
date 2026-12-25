@@ -6,7 +6,7 @@
 import type { Event, EventLink } from "@/lib/types";
 import { isThemeId, type ThemeId } from "@/lib/themes";
 import { isEventType, type EventTypeId } from "@/lib/eventTypes";
-import { cleanHiddenDays, eventDays, formatEventDateRange, validateDateRange, validateDayNames } from "@/lib/eventDays";
+import { cleanHiddenDays, eventDays, formatEventDateRange, validateDateRange, validateDayLimits, validateDayNames } from "@/lib/eventDays";
 
 export const LIMITS = { name: 100, note: 280, links: 4, linkLabel: 40, linkUrl: 500 } as const;
 
@@ -22,6 +22,9 @@ export type DetailsInput = {
   dayNames?: Record<string, string> | null;
   /** Days hidden from guests (0019). */
   hiddenDays?: string[];
+  /** Photo limit per day (0021), keyed by date; blank = no limit. Left out
+   * = unchanged (only Edit event sends it). */
+  dayLimits?: Record<string, number | string | null> | null;
   note: string;
   links: { label: string; url: string }[];
   /** "" = not set (albums made before 0016). The create form requires one. */
@@ -38,6 +41,8 @@ export type ValidDetails = {
   note: string | null;
   links: EventLink[];
   event_type: EventTypeId | null;
+  /** Only present when the input had dayLimits. */
+  day_limits?: Record<string, number> | null;
 };
 
 /** Only real https:// web addresses. Blocks javascript:, data:, http:, etc. */
@@ -64,7 +69,11 @@ export function displayDomain(url: string): string {
 }
 
 /** Returns cleaned details, or a guest-readable error message. */
-export function validateDetails(input: DetailsInput): { ok: true; value: ValidDetails } | { ok: false; error: string } {
+/** `photoCap` (the album's photo limit, null = none) bounds the day limits. */
+export function validateDetails(
+  input: DetailsInput,
+  photoCap: number | null = null
+): { ok: true; value: ValidDetails } | { ok: false; error: string } {
   const name = String(input?.name ?? "").trim();
   if (!name) return { ok: false, error: "Give the event a name." };
   if (name.length > LIMITS.name) return { ok: false, error: `Keep the name under ${LIMITS.name} characters.` };
@@ -80,6 +89,12 @@ export function validateDetails(input: DetailsInput): { ok: true; value: ValidDe
   if (!names.ok) return names;
   const day_names = names.value;
   const hidden_days = cleanHiddenDays(input.hiddenDays ?? [], days);
+  let day_limits: Record<string, number> | null | undefined;
+  if (input.dayLimits !== undefined) {
+    const limits = validateDayLimits(input.dayLimits, days, photoCap);
+    if (!limits.ok) return limits;
+    day_limits = limits.value;
+  }
 
   const note = String(input.note ?? "").trim();
   if (note.length > LIMITS.note) return { ok: false, error: `Keep the note under ${LIMITS.note} characters.` };
@@ -101,7 +116,9 @@ export function validateDetails(input: DetailsInput): { ok: true; value: ValidDe
   if (rawType && !isEventType(rawType)) return { ok: false, error: "Pick one of the event types." };
   const event_type = rawType ? (rawType as EventTypeId) : null;
 
-  return { ok: true, value: { name, theme: input.theme, event_date, event_end_date, day_names, hidden_days, note: note || null, links, event_type } };
+  const value: ValidDetails = { name, theme: input.theme, event_date, event_end_date, day_names, hidden_days, note: note || null, links, event_type };
+  if (day_limits !== undefined) value.day_limits = day_limits;
+  return { ok: true, value };
 }
 
 /** "Sam & Alex's Wedding" → "S&A", "Mia's 30th" → "M3", "Gala" → "G". */

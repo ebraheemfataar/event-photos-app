@@ -27,6 +27,7 @@ export function demoEvent(createdAt: string): Event {
     event_end_date: null,
     day_names: null,
     hidden_days: [],
+    day_limits: null,
     note: "Snap the speeches, the dance floor and anything that makes you smile. 📸",
     cover_path: unsplash("1606216794074-735e91aa2c92"),
     poster_path: unsplash("1519741497674-611481863552"),

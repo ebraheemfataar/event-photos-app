@@ -9,6 +9,7 @@ import {
   formatDayChip,
   formatShortDate,
   isDayId,
+  splitEvenly,
 } from "@/lib/eventDays";
 import { CalendarIcon, EyeIcon, EyeOffIcon } from "@/components/icons";
 
@@ -26,6 +27,10 @@ export default function EventDatesField({
   onHidden,
   eventType,
   original,
+  limits,
+  onLimits,
+  photoCap = null,
+  dayPhotos,
 }: {
   start: string;
   end: string;
@@ -41,6 +46,13 @@ export default function EventDatesField({
   eventType?: string | null;
   /** Edit event: the album as it was (one day), to explain where its photos go. */
   original?: { start: string | null; end: string | null; photos: number };
+  /** Edit event only (0021): photo limit per day as typed ("" = no limit). */
+  limits?: Record<string, string>;
+  onLimits?: (limits: Record<string, string>) => void;
+  /** The album's photo limit (null = none), for "Split evenly" and the total. */
+  photoCap?: number | null;
+  /** Photos already on each day. */
+  dayPhotos?: Record<string, number>;
 }) {
   const [multi, setMulti] = useState(Boolean(end));
   const days = multi ? eventDays({ event_date: start || null, event_end_date: end || null }) : [];
@@ -55,6 +67,17 @@ export default function EventDatesField({
 
   function setName(day: string, value: string) {
     onNames({ ...names, [day]: value });
+  }
+
+  const limitTotal = days.reduce((sum, d) => sum + (Number(limits?.[d]) > 0 ? Number(limits?.[d]) : 0), 0);
+  const anyLimit = days.some((d) => (limits?.[d] ?? "").trim() !== "");
+  // No plan limit (older albums): the host types the total to split.
+  const [splitTotal, setSplitTotal] = useState("");
+  const typedTotal = Number(splitTotal);
+  const splitCap = photoCap ?? (Number.isInteger(typedTotal) && typedTotal >= days.length ? typedTotal : null);
+
+  function split(cap: number) {
+    onLimits?.(Object.fromEntries(Object.entries(splitEvenly(days, cap)).map(([d, n]) => [d, String(n)])));
   }
 
   function choose(next: boolean) {
@@ -115,6 +138,57 @@ export default function EventDatesField({
             Guests see these on the album. Leave one blank and it shows as Day {(firstBlank ? days.indexOf(firstBlank) : days.length - 1) + 1}.
           </p>
 
+          {onLimits && (
+            <div className="mt-3 rounded-[14px] bg-surface-2 px-3 py-2.5 text-[13px] leading-snug">
+              <p className="text-ink-2">
+                <strong className="text-ink">Max photos per day</strong>{" "}is optional: leave it blank for no limit. When a day is full, guests can&apos;t add
+                more that day (you still can).
+              </p>
+              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                {photoCap !== null ? (
+                  <button
+                    type="button"
+                    onClick={() => split(photoCap)}
+                    className="h-9 rounded-full border border-line-strong bg-surface px-3 text-[13px] font-semibold hover:bg-surface-3"
+                  >
+                    Split {photoCap.toLocaleString("en-GB")} evenly
+                  </button>
+                ) : (
+                  <span className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={days.length}
+                      step={1}
+                      value={splitTotal}
+                      onChange={(e) => setSplitTotal(e.target.value)}
+                      placeholder="e.g. 300"
+                      aria-label="Total photos to split across the days"
+                      className="h-9 w-24 rounded-full border border-line-strong bg-surface px-3 text-right text-[13px] text-ink outline-none placeholder:text-ink-3 focus:border-ink"
+                    />
+                    <button
+                      type="button"
+                      disabled={splitCap === null}
+                      onClick={() => splitCap !== null && split(splitCap)}
+                      className="h-9 rounded-full border border-line-strong bg-surface px-3 text-[13px] font-semibold hover:bg-surface-3 disabled:opacity-50"
+                    >
+                      Split evenly
+                    </button>
+                  </span>
+                )}
+                {anyLimit && (
+                  <button type="button" onClick={() => onLimits({})} className="h-9 px-1 text-[13px] font-semibold text-ink-3 underline underline-offset-2">
+                    Clear limits
+                  </button>
+                )}
+                {anyLimit && photoCap !== null && (
+                  <span className={limitTotal > photoCap ? "font-semibold text-danger" : "text-ink-3"}>
+                    {limitTotal.toLocaleString("en-GB")} of {photoCap.toLocaleString("en-GB")} photos
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
           <ul className="mt-3 divide-y divide-line border-t border-line">
             {days.map((day, i) => {
               const isHidden = hidden?.includes(day) ?? false;
@@ -172,6 +246,26 @@ export default function EventDatesField({
                           Hidden from guests. They can still add photos on {formatDayChip(day)}; only they and you see them.
                         </p>
                       )}
+                    </div>
+                  )}
+                  {onLimits && (
+                    <div className="ml-[66px] mt-1 flex min-h-11 items-center justify-between gap-3">
+                      <label htmlFor={`limit-${day}`} className="text-[14px] text-ink-2">
+                        Max photos
+                        {dayPhotos?.[day] ? <span className="text-ink-3"> · {dayPhotos[day].toLocaleString("en-GB")} so far</span> : null}
+                      </label>
+                      <input
+                        id={`limit-${day}`}
+                        type="number"
+                        inputMode="numeric"
+                        min={1}
+                        step={1}
+                        value={limits?.[day] ?? ""}
+                        onChange={(e) => onLimits({ ...(limits ?? {}), [day]: e.target.value })}
+                        placeholder="No limit"
+                        aria-label={`Max photos for day ${i + 1}, ${formatShortDate(day)}`}
+                        className="h-11 w-28 rounded-[12px] border border-line-strong bg-surface px-3 text-right text-[15px] text-ink outline-none placeholder:text-ink-3 focus:border-ink"
+                      />
                     </div>
                   )}
                 </li>

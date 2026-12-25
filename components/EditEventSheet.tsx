@@ -45,9 +45,12 @@ export default function EditEventSheet({
   hashtags: initialHashtags,
   onHashtagsSaved,
   dayStats = {},
+  photoCap = null,
 }: {
   /** Photos per day, to explain where a one-day album's photos go (0019). */
   dayStats?: Record<string, { photos: number }>;
+  /** The album's photo limit (null = none), for per-day limits (0021). */
+  photoCap?: number | null;
   event: Event;
   hostToken?: string;
   onDemoSave?: (details: ValidDetails) => void;
@@ -69,6 +72,9 @@ export default function EditEventSheet({
   const [eventEndDate, setEventEndDate] = useState(event.event_end_date ?? "");
   const [dayNames, setDayNames] = useState<Record<string, string>>(event.day_names ?? {});
   const [hiddenDays, setHiddenDays] = useState<string[]>(event.hidden_days ?? []);
+  const [dayLimits, setDayLimits] = useState<Record<string, string>>(() =>
+    Object.fromEntries(Object.entries(event.day_limits ?? {}).map(([d, n]) => [d, String(n)]))
+  );
   const [eventType, setEventType] = useState<EventTypeId | "">(event.event_type ?? "");
   const [note, setNote] = useState(event.note ?? "");
   const [theme, setTheme] = useState<ThemeId>(event.theme);
@@ -81,7 +87,8 @@ export default function EditEventSheet({
   const hashtagsChanged = JSON.stringify(hashtags) !== JSON.stringify(initialHashtags);
   // "Save changes" stays dimmed until something differs from what was open.
   // (Cover and poster save as soon as they're picked, so they don't count.)
-  const snapshot = JSON.stringify({ name, eventDate, eventEndDate, dayNames, hiddenDays, eventType, note, theme, links });
+  const cleanLimits = Object.fromEntries(Object.entries(dayLimits).filter(([, v]) => v.trim() !== ""));
+  const snapshot = JSON.stringify({ name, eventDate, eventEndDate, dayNames, hiddenDays, cleanLimits, eventType, note, theme, links });
   const [initialSnapshot] = useState(snapshot);
   const changed = snapshot !== initialSnapshot || categoriesChanged || hashtagsChanged;
   const [saving, setSaving] = useState(false);
@@ -94,8 +101,8 @@ export default function EditEventSheet({
 
   async function save() {
     setError(null);
-    const input = { name, theme, eventDate, eventEndDate, dayNames, hiddenDays, note, links, eventType };
-    const checked = validateDetails(input);
+    const input = { name, theme, eventDate, eventEndDate, dayNames, hiddenDays, dayLimits: cleanLimits, note, links, eventType };
+    const checked = validateDetails(input, photoCap);
     if (!checked.ok) return setError(checked.error);
     const checkedCategories = validateCategories(categories);
     if (!checkedCategories.ok) return setError(checkedCategories.error);
@@ -289,6 +296,10 @@ export default function EditEventSheet({
           onHidden={setHiddenDays}
           eventType={eventType || event.event_type}
           original={{ start: event.event_date, end: event.event_end_date, photos: event.event_date ? dayStats[event.event_date]?.photos ?? 0 : 0 }}
+          limits={dayLimits}
+          onLimits={setDayLimits}
+          photoCap={photoCap}
+          dayPhotos={Object.fromEntries(Object.entries(dayStats).map(([d, s]) => [d, s.photos]))}
         />
 
         <label className="flex flex-col gap-[7px]">
