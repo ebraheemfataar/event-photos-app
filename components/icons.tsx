@@ -242,3 +242,16 @@ export const ChevronDownIcon = (p: IconProps) => (
     <path d="m6 9 6 6 6-6" />
   </Svg>
 );
+
+/** Likes (0022): outline, or filled when liked. */
+export const HeartIcon = ({ filled = false, ...p }: IconProps & { filled?: boolean }) => (
+  <Svg fill={filled ? "currentColor" : "none"} {...p}>
+    <path d="M12 20.5s-8-4.9-8-10.7A4.6 4.6 0 0 1 12 7a4.6 4.6 0 0 1 8 2.8c0 5.8-8 10.7-8 10.7z" />
+  </Svg>
+);
+
+export const CommentIcon = ({ filled = false, ...p }: IconProps & { filled?: boolean }) => (
+  <Svg fill={filled ? "currentColor" : "none"} {...p}>
+    <path d="M20.5 11.5a8.5 8.5 0 0 1-12.6 7.4L3.5 20l1.2-4.1A8.5 8.5 0 1 1 20.5 11.5z" />
+  </Svg>
+);

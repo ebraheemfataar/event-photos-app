@@ -100,6 +100,11 @@ const DEMO_TAGS: Record<number, string[]> = {
   15: ["Friends"],
 };
 
+/** Likes / comments so /demo shows hearts, counts and "Most loved" (0022);
+ * fixed, not random, so the server and browser render the same. */
+const DEMO_LIKES = [14, 9, 3, 22, 6, 0, 11, 4, 17, 2, 7, 0, 5, 12, 1, 8, 3, 0, 6, 2, 4, 1, 0, 3];
+const DEMO_COMMENTS = [4, 2, 0, 6, 1, 0, 3, 0, 2, 0, 1, 0, 0, 2, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0];
+
 export function demoPhotos(now = Date.now()): Photo[] {
   return SEED.map(([id, guest, prompt, minutesAgo], i) => ({
     id: `demo-${i}`,
@@ -112,5 +117,7 @@ export function demoPhotos(now = Date.now()): Photo[] {
     thumb_path: null,
     created_at: new Date(now - minutesAgo * 60_000).toISOString(),
     event_day: dayOf(new Date(now - minutesAgo * 60_000).toISOString())!,
+    like_count: DEMO_LIKES[i % DEMO_LIKES.length],
+    comment_count: DEMO_COMMENTS[i % DEMO_COMMENTS.length],
   }));
 }

@@ -5,7 +5,7 @@ import { createSupabaseClient } from "@/lib/supabase/client";
 import { compressImage, makeThumbnail } from "@/lib/compressImage";
 import { MAX_UPLOAD_BYTES, PASSTHROUGH_TYPES } from "@/lib/compressOptions";
 import { finishPhotoUpload, startPhotoUpload } from "@/lib/uploadActions";
-import { getGuestId, rememberMyPhoto } from "@/lib/guestId";
+import { getGuestId, rememberMyPhoto, setGuestName as rememberGuestName } from "@/lib/guestId";
 import PromptChips from "@/components/PromptChips";
 import type { Category } from "@/lib/categories";
 import HashtagChips from "@/components/HashtagChips";
@@ -189,6 +189,8 @@ export default function PhotoUploadForm({
         if (!done.ok) throw new UploadError(done.error);
         if (done.eventDay) landedDays.add(done.eventDay);
         rememberMyPhoto(start.photoId);
+        // Comments use the same name ("Add a comment as Thandi…").
+        if (!hostToken && guestName.trim()) rememberGuestName(guestName);
 
         // Drop each finished photo, so Share again only sends what's left.
         shared++;

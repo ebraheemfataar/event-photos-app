@@ -6,7 +6,8 @@ import type { Photo } from "@/lib/types";
 import type { Category } from "@/lib/categories";
 import { photoSrc } from "@/lib/photoSrc";
 import { avatarSwatch, initialOf, timeAgo } from "@/lib/display";
-import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ClockIcon, CloseIcon, MoveIcon, PencilIcon, TrashIcon } from "@/components/icons";
+import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ClockIcon, CloseIcon, CommentIcon, HeartIcon, MoveIcon, PencilIcon, TrashIcon } from "@/components/icons";
+import { shortCount } from "@/lib/reactions";
 import { formatTimeSA, type DayInfo } from "@/lib/eventDays";
 
 const MAX_SEGMENTS = 20;
@@ -26,7 +27,15 @@ export default function StoryViewer({
   onTag,
   days,
   onMove,
+  isLiked,
+  onLike,
+  onComments,
 }: {
+  /** Likes & comments (0022): liked from this browser; like / unlike (absent
+   * once the album has closed); open the comments sheet. */
+  isLiked?: (photoId: string) => boolean;
+  onLike?: (photo: Photo, liked: boolean) => void;
+  onComments?: (photo: Photo) => void;
   /** Multi-day events: the event's days, for day segments, the day menu and
    * "Day 2 · The big day · 21:40" (0019). */
   days?: DayInfo[];
@@ -127,6 +136,7 @@ export default function StoryViewer({
   const name = photo.guest_name || "Guest";
   const segmented = total <= MAX_SEGMENTS;
   const time = formatTimeSA(photo.created_at);
+  const liked = isLiked?.(photo.id) ?? false;
 
   function handleTap(e: React.MouseEvent<HTMLDivElement>) {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -324,19 +334,37 @@ export default function StoryViewer({
             )}
           </div>
 
-          {((onEdit || onRemove) && (canRemove?.(photo) ?? true)) && (
+          {(onComments || ((onEdit || onRemove) && (canRemove?.(photo) ?? true))) && (
             <div className="absolute bottom-4 right-3 z-10 flex flex-col items-center gap-4">
-              {onEdit && (
+              {onComments && (
+                <>
+                  <RailButton
+                    label={shortCount(photo.like_count ?? 0)}
+                    ariaLabel={`${liked ? "Unlike" : "Like"} photo, ${(photo.like_count ?? 0) === 1 ? "1 like" : `${photo.like_count ?? 0} likes`}`}
+                    pressed={liked}
+                    disabled={!onLike}
+                    onClick={() => onLike?.(photo, !liked)}
+                  >
+                    <span key={liked ? "on" : "off"} className={liked ? "heart-pop flex text-accent" : "flex"}>
+                      <HeartIcon size={24} filled={liked} />
+                    </span>
+                  </RailButton>
+                  <RailButton label={shortCount(photo.comment_count ?? 0)} ariaLabel={(photo.comment_count ?? 0) === 0 ? "Comment" : `Comments, ${photo.comment_count}`} onClick={() => onComments(photo)}>
+                    <CommentIcon size={22} />
+                  </RailButton>
+                </>
+              )}
+              {onEdit && (canRemove?.(photo) ?? true) && (
                 <RailButton label="Edit" ariaLabel="Edit category and hashtags" onClick={() => onEdit(photo)}>
                   <PencilIcon size={20} />
                 </RailButton>
               )}
-              {onMove && multiDay && (
+              {onMove && multiDay && (canRemove?.(photo) ?? true) && (
                 <RailButton label="Move" ariaLabel="Move to another day" onClick={() => onMove(photo)}>
                   <MoveIcon size={20} />
                 </RailButton>
               )}
-              {onRemove && (
+              {onRemove && (canRemove?.(photo) ?? true) && (
                 <RailButton label="Delete" ariaLabel={removeLabel(photo)} onClick={() => onRemove(photo)}>
                   <TrashIcon size={20} />
                 </RailButton>
@@ -379,14 +407,26 @@ function RailButton({
   ariaLabel,
   onClick,
   children,
+  pressed,
+  disabled = false,
 }: {
   label: string;
   ariaLabel: string;
   onClick: () => void;
   children: React.ReactNode;
+  /** Toggle buttons (the heart) say whether they're on. */
+  pressed?: boolean;
+  disabled?: boolean;
 }) {
   return (
-    <button type="button" onClick={onClick} aria-label={ariaLabel} className="flex flex-col items-center gap-1 text-white">
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={ariaLabel}
+      aria-pressed={pressed}
+      disabled={disabled}
+      className="flex flex-col items-center gap-1 text-white disabled:opacity-60"
+    >
       <span className="flex h-12 w-12 items-center justify-center rounded-full bg-black/35 backdrop-blur-sm transition-colors hover:bg-black/55">
         {children}
       </span>

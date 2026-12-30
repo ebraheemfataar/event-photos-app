@@ -83,3 +83,24 @@ function subscribe(onChange: () => void) {
 export function useMyPhotoIds(): ReadonlySet<string> {
   return useSyncExternalStore(subscribe, snapshot, () => EMPTY);
 }
+
+// The name a guest last used (upload or comment), so the comments sheet can
+// say "Add a comment as Thandi…". Only kept in this browser.
+const NAME_KEY = "snap-guest-name";
+
+export function getGuestName(): string {
+  try {
+    return (localStorage.getItem(NAME_KEY) ?? "").slice(0, 60);
+  } catch {
+    return "";
+  }
+}
+
+export function setGuestName(name: string) {
+  try {
+    const clean = name.replace(/\s+/g, " ").trim().slice(0, 60);
+    if (clean) localStorage.setItem(NAME_KEY, clean);
+  } catch {
+    // Ignore: they'll be asked again.
+  }
+}

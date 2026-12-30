@@ -42,7 +42,7 @@ export type Event = {
 
 /** Narrow the album: one day of a multi-day event (photos.event_day, 0019),
  * and/or one category (photos.prompt_id) or one hashtag. null = everything. */
-export type PhotoFilter = { day?: string; category?: string; tag?: string } | null;
+export type PhotoFilter = { day?: string; category?: string; tag?: string; loved?: boolean } | null;
 
 /** What the album holds as a whole, for the filter rows: categories with
  * photos, the most used hashtags, and the days (South African) with photos. */
@@ -52,6 +52,17 @@ export type AlbumFacets = { categories: string[]; tags: string[]; days: Record<s
 export type DayStat = { photos: number; guests: number };
 
 export type EventLink = { label: string; url: string };
+
+/** A comment as the page gets it (0022): never the guest hash. `mine` = posted
+ * from this browser, so it can be deleted here. */
+export type PhotoComment = {
+  id: string;
+  name: string | null;
+  body: string;
+  created_at: string;
+  by_host: boolean;
+  mine: boolean;
+};
 
 export type Photo = {
   id: string;
@@ -68,6 +79,15 @@ export type Photo = {
   created_at: string;
   /** The event day it belongs to (YYYY-MM-DD, SA time unless the host moved it; 0019). */
   event_day: string;
+  /** Likes and comments (0022), kept on the row by triggers. */
+  like_count: number;
+  comment_count: number;
+  /** Shared from the host page (the host isn't counted as a guest). */
+  by_host?: boolean;
+  /** Browser only: bumped each time a live like / comment change for this
+   * photo is confirmed, so an open comments sheet reloads even when the
+   * count ends up the same (one added, one removed). */
+  live_rev?: number;
   /** Set only for viewers allowed to see a photo on a hidden day: its
    * private address key (lib/privatePhoto.ts). */
   private_key?: string;

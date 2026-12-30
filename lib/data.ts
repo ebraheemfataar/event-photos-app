@@ -16,7 +16,7 @@ export function isUuid(value: unknown): value is string {
   return typeof value === "string" && UUID_RE.test(value);
 }
 
-const PHOTO_COLUMNS = "id, event_id, storage_path, guest_name, content_type, prompt_id, tags, created_at, thumb_path, event_day";
+const PHOTO_COLUMNS = "id, event_id, storage_path, guest_name, content_type, prompt_id, tags, created_at, thumb_path, event_day, like_count, comment_count, by_host";
 
 import { PHOTO_PAGE_SIZE } from "@/lib/paging";
 import type { ZipPhoto } from "@/lib/albumZip";
@@ -98,11 +98,18 @@ export async function isEventHost(eventId: string, token: unknown): Promise<bool
 
 /** A filter from the browser, checked: a day, and a category id or a
  * normalized tag. `undefined` = the input was malformed (callers return nothing). */
-function cleanFilter(filter: unknown): { category?: string; tag?: string; day?: string } | null | undefined {
+type CleanFilter = { category?: string; tag?: string; day?: string; loved?: true };
+
+function cleanFilter(filter: unknown): CleanFilter | null | undefined {
   if (filter == null) return null;
   if (typeof filter !== "object") return undefined;
   const f = filter as Record<string, unknown>;
-  const out: { category?: string; tag?: string; day?: string } = {};
+  const out: CleanFilter = {};
+  // "Most loved" (0022): photos with likes, most liked first.
+  if (f.loved != null && f.loved !== false) {
+    if (f.loved !== true) return undefined;
+    out.loved = true;
+  }
   if (f.category != null) {
     if (typeof f.category !== "string" || !/^[a-z0-9-]{1,40}$/.test(f.category)) return undefined;
     out.category = f.category;
@@ -130,7 +137,8 @@ function skipList(skipDays: string[]): string | null {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type PhotoQuery = any;
 
-function narrow(query: PhotoQuery, f: { category?: string; tag?: string; day?: string } | null, skipDays: string[]): PhotoQuery {
+function narrow(query: PhotoQuery, f: CleanFilter | null, skipDays: string[]): PhotoQuery {
+  if (f?.loved) query = query.gt("like_count", 0);
   if (f?.category) query = query.eq("prompt_id", f.category);
   if (f?.tag) query = query.contains("tags", [f.tag]);
   if (f?.day) query = query.eq("event_day", f.day);
@@ -149,7 +157,8 @@ export async function getEventPhotos(
 ): Promise<Photo[]> {
   const f = cleanFilter(filter);
   if (!isUuid(eventId) || f === undefined) return [];
-  const query = narrow(createServiceClient().from("photos").select(PHOTO_COLUMNS).eq("event_id", eventId), f, skipDays);
+  let query = narrow(createServiceClient().from("photos").select(PHOTO_COLUMNS).eq("event_id", eventId), f, skipDays);
+  if (f?.loved) query = query.order("like_count", { ascending: false });
   const { data } = await query
     .order("created_at", { ascending: false })
     .order("id", { ascending: false })
@@ -168,6 +177,8 @@ export async function getEventPhotosBefore(
 ): Promise<Photo[]> {
   const f = cleanFilter(filter);
   if (!isUuid(eventId) || !isUuid(before?.id) || Number.isNaN(Date.parse(before?.createdAt)) || f === undefined) return [];
+  // "Most loved" is one page: the top photos, not the whole album by likes.
+  if (f?.loved) return [];
   const at = new Date(before.createdAt).toISOString();
   const query = narrow(
     createServiceClient()
@@ -208,12 +219,12 @@ export async function getOwnHiddenPhotos(eventId: string, guestHash: string, hid
  * by the plans, so reading a few small columns for all of them is cheap. */
 export async function getAlbumFacets(eventId: string, skipDays: string[] = []): Promise<AlbumFacets> {
   if (!isUuid(eventId)) return { categories: [], tags: [], days: {} };
-  let query = createServiceClient().from("photos").select("prompt_id, tags, event_day, guest_name").eq("event_id", eventId);
+  let query = createServiceClient().from("photos").select("prompt_id, tags, event_day, guest_name, guest_hash, by_host").eq("event_id", eventId);
   const skip = skipList(skipDays);
   if (skip) query = query.not("event_day", "in", skip);
   const { data } = await query
     .limit(5000)
-    .returns<{ prompt_id: string | null; tags: string[] | null; event_day: string; guest_name: string | null }[]>();
+    .returns<{ prompt_id: string | null; tags: string[] | null; event_day: string; guest_name: string | null; guest_hash: string | null; by_host: boolean }[]>();
   const categories = new Set<string>();
   const tagCounts = new Map<string, number>();
   const dayPhotos = new Map<string, number>();
@@ -222,10 +233,13 @@ export async function getAlbumFacets(eventId: string, skipDays: string[] = []): 
     if (row.prompt_id) categories.add(row.prompt_id);
     for (const t of row.tags ?? []) tagCounts.set(t, (tagCounts.get(t) ?? 0) + 1);
     dayPhotos.set(row.event_day, (dayPhotos.get(row.event_day) ?? 0) + 1);
+    // Guests per day as in the guest list: by phone, older photos by name,
+    // never the host. The hash stays on the server.
     const name = row.guest_name?.trim().toLowerCase();
-    if (name) {
+    const key = row.by_host ? null : row.guest_hash ? `hash:${row.guest_hash}` : name ? `name:${name}` : null;
+    if (key) {
       if (!dayGuests.has(row.event_day)) dayGuests.set(row.event_day, new Set());
-      dayGuests.get(row.event_day)!.add(name);
+      dayGuests.get(row.event_day)!.add(key);
     }
   }
   const tags = [...tagCounts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 12).map(([t]) => t);

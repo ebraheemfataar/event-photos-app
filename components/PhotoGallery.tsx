@@ -24,7 +24,7 @@ export default function PhotoGallery({
   initialFacets: AlbumFacets;
 } & Omit<
   EventAlbumProps,
-  "photos" | "initialPhotoIds" | "onPhotoRemoved" | "onPhotoUpdated" | "onPhotoMoved" | "onReload" | "totals" | "hasMore" | "onLoadMore" | "loadingMore" | "filter" | "onFilterChange" | "filtering" | "facets"
+  "photos" | "initialPhotoIds" | "onPhotoRemoved" | "onPhotoUpdated" | "onPhotoCounts" | "onPhotoMoved" | "onReload" | "totals" | "hasMore" | "onLoadMore" | "loadingMore" | "filter" | "onFilterChange" | "filtering" | "facets"
 >) {
   const eventId = albumProps.event.id;
   // Hosts see days hidden from guests; the server checks the token.
@@ -60,7 +60,8 @@ export default function PhotoGallery({
     const removedCount = prev.length - kept.length;
     if (newRows.length === 0 && removedCount === 0) return;
     const known = new Set(prev.map((p) => p.guest_name?.trim().toLowerCase()).filter(Boolean));
-    const newNames = new Set(newRows.map((p) => p.guest_name?.trim().toLowerCase()).filter((n) => n && !known.has(n)));
+    // The host isn't a guest (matches the guest list).
+    const newNames = new Set(newRows.filter((p) => !p.by_host).map((p) => p.guest_name?.trim().toLowerCase()).filter((n) => n && !known.has(n)));
     const next = fresh.length ? [...fresh, ...kept] : kept;
     photosRef.current = next;
     setPhotos(next);
@@ -78,6 +79,15 @@ export default function PhotoGallery({
         };
       });
     }
+  }
+
+  /** New like / comment counts for photos in the list (0022). */
+  function applyCounts(id: string, counts: { like_count?: number; comment_count?: number }, live = false) {
+    const prev = photosRef.current;
+    if (!prev.some((p) => p.id === id)) return;
+    const next = prev.map((p) => (p.id === id ? { ...p, ...counts, ...(live ? { live_rev: (p.live_rev ?? 0) + 1 } : {}) } : p));
+    photosRef.current = next;
+    setPhotos(next);
   }
 
   /** Switch the album to a category / hashtag / day (or back to everything). */
@@ -133,7 +143,7 @@ export default function PhotoGallery({
     // Server Function calls one at a time, so one call per upload would queue
     // up behind each other at a busy event.
     const supabase = createSupabaseClient();
-    const pending = new Map<string, "inserted" | "deleted">();
+    const pending = new Map<string, "inserted" | "deleted" | "reacted">();
     let timer: ReturnType<typeof setTimeout> | null = null;
     let flushing = false;
     let cancelled = false;
@@ -154,6 +164,11 @@ export default function PhotoGallery({
           .filter(([id, kind]) => kind === "inserted" && found.has(id))
           .map(([id]) => found.get(id)!)
           .sort((a, b) => b.created_at.localeCompare(a.created_at));
+        // Likes / comments changed (0022): take the server's counts.
+        for (const [id, kind] of batch) {
+          const row = found.get(id);
+          if (kind === "reacted" && row) applyCounts(id, { like_count: row.like_count, comment_count: row.comment_count }, true);
+        }
         if (removed.size === 0 && added.length === 0) return;
         applyChanges(removed, added);
       } catch {
@@ -169,9 +184,12 @@ export default function PhotoGallery({
       timer = setTimeout(flush, 150);
     }
 
-    function enqueue(message: unknown, kind: "inserted" | "deleted") {
+    function enqueue(message: unknown, kind: "inserted" | "deleted" | "reacted") {
       const id = (message as { payload?: { id?: unknown } })?.payload?.id;
       if (typeof id !== "string" || id.length > 64) return;
+      // Reactions only matter for photos on screen, and never override an
+      // insert / delete waiting for the same photo.
+      if (kind === "reacted" && (pending.has(id) || !photosRef.current.some((p) => p.id === id))) return;
       pending.set(id, kind);
       schedule();
     }
@@ -180,6 +198,7 @@ export default function PhotoGallery({
       .channel(`event:${eventId}`)
       .on("broadcast", { event: "photo_inserted" }, (message) => enqueue(message, "inserted"))
       .on("broadcast", { event: "photo_deleted" }, (message) => enqueue(message, "deleted"))
+      .on("broadcast", { event: "photo_reacted" }, (message) => enqueue(message, "reacted"))
       .subscribe();
 
     return () => {
@@ -211,6 +230,7 @@ export default function PhotoGallery({
         });
       }}
       onReload={() => changeFilter(filterRef.current)}
+      onPhotoCounts={(id, counts) => applyCounts(id, counts)}
       onPhotoUpdated={(id, changes) => {
         const next = photosRef.current.map((p) => (p.id === id ? { ...p, ...changes } : p));
         photosRef.current = next;

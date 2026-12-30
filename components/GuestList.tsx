@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Sheet from "@/components/Sheet";
 import Spinner from "@/components/Spinner";
 import { ChevronLeftIcon, LockIcon, TrashIcon } from "@/components/icons";
@@ -66,6 +66,13 @@ export default function GuestListSheet({
   const [photos, setPhotos] = useState<Photo[] | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [busy, setBusy] = useState<"remove" | "block" | null>(null);
+  // Which guest is on screen. Replies that arrive after the host went back
+  // to the list (or opened someone else) must not reopen the old guest.
+  const showing = useRef<string | null>(null);
+  function show(g: GuestRow | null) {
+    showing.current = g?.key ?? null;
+    setSelected(g);
+  }
 
   const load = useCallback(async () => {
     const r = await listGuests(eventId, hostToken);
@@ -81,31 +88,34 @@ export default function GuestListSheet({
   useEffect(() => {
     if (!open) return;
     const t = setTimeout(() => {
-      setSelected(null);
+      show(null);
       load();
     }, 0);
     return () => clearTimeout(t);
   }, [open, load]);
 
   function openGuest(g: GuestRow) {
-    setSelected(g);
+    show(g);
     setPhotos(null);
     setConfirmRemove(false);
     setError(null);
-    guestPhotos(eventId, hostToken, g.key).then((r) => setPhotos(r.ok ? r.photos : []));
+    guestPhotos(eventId, hostToken, g.key).then((r) => {
+      if (showing.current === g.key) setPhotos(r.ok ? r.photos : []);
+    });
   }
 
   async function remove() {
     if (!selected) return;
+    const key = selected.key;
     setBusy("remove");
-    const r = await removeGuestPhotos(eventId, hostToken, selected.key);
+    const r = await removeGuestPhotos(eventId, hostToken, key);
     setBusy(null);
     setConfirmRemove(false);
     if (!r.ok) return setError(r.error);
     onNotify(r.removed === 1 ? "1 photo removed" : `${r.removed} photos removed`);
-    setPhotos([]);
+    if (showing.current === key) setPhotos([]);
     const fresh = await load();
-    setSelected(fresh?.find((g) => g.key === selected.key) ?? { ...selected, photos: 0, latest: null });
+    if (showing.current === key) show(fresh?.find((g) => g.key === key) ?? { ...selected, photos: 0, latest: null });
   }
 
   async function toggleBlock() {
@@ -116,7 +126,7 @@ export default function GuestListSheet({
     setBusy(null);
     if (!r.ok) return setError(r.error);
     onNotify(next ? `${displayName(selected)} can't post any more` : `${displayName(selected)} can post again`);
-    setSelected({ ...selected, blocked: next });
+    if (showing.current === selected.key) show({ ...selected, blocked: next });
     load();
   }
 
@@ -182,7 +192,7 @@ export default function GuestListSheet({
         </div>
       ) : (
         <div className="flex flex-col gap-4 pb-1">
-          <button type="button" onClick={() => setSelected(null)} className="-mt-1 flex items-center gap-1 self-start text-sm font-semibold text-ink-2">
+          <button type="button" onClick={() => show(null)} className="-mt-1 flex items-center gap-1 self-start text-sm font-semibold text-ink-2">
             <ChevronLeftIcon size={16} /> All guests
           </button>
           <div className="flex items-center gap-3">

@@ -52,6 +52,7 @@ import Spinner from "@/components/Spinner";
 import StoryViewer from "@/components/StoryViewer";
 import ThemeToggle from "@/components/ThemeToggle";
 import { FeedView, GridView } from "@/components/PhotoGrid";
+import { CommentsSheet, useLikes, type Counts } from "@/components/Reactions";
 import {
   AddSquareIcon,
   AlbumIcon,
@@ -128,6 +129,8 @@ export type EventAlbumProps = {
   onPhotoMoved?: (photoId: string, day: string) => void;
   /** Reload the current photos and counts (after hiding / showing a day). */
   onReload?: () => void;
+  /** Apply a photo's new like / comment counts (0022) to the album state. */
+  onPhotoCounts?: (photoId: string, counts: Counts) => void;
 };
 
 type View = "grid" | "feed";
@@ -164,6 +167,7 @@ export default function EventAlbum({
   onPhotoUpdated,
   onPhotoMoved,
   onReload,
+  onPhotoCounts,
 }: EventAlbumProps) {
   const router = useRouter();
   const { id: eventId, name: eventName, created_at: createdAt } = event;
@@ -244,10 +248,21 @@ export default function EventAlbum({
   // Closed (past expires_at, grace period before deletion): only the host
   // gets here, and uploads are refused, so no "Add photos".
   const closed = isHost && isExpired(event.expires_at);
+  // Likes & comments (0022). Not on a closed album (the host can still read).
+  const canReact = !closed;
+  const [commentsId, setCommentsId] = useState<string | null>(null);
+  const commentsPhoto = commentsId ? photos.find((p) => p.id === commentsId) ?? null : null;
+  const likes = useLikes({
+    eventId,
+    hostToken: isHost && !demo ? hostToken : undefined,
+    demo,
+    onCounts: (id, counts) => onPhotoCounts?.(id, counts),
+  });
   const canUpload = (mode === "guest" || mode === "host") && !closed;
   // "Add a photo" placeholder after the last photo — only once every page has
   // loaded (otherwise it would sit in the middle) and while uploads are open.
-  const addAtEnd = canUpload && isActive && !hasMore ? openUpload : undefined;
+  // Not on "Most loved": a new photo has no likes, so it wouldn't show there.
+  const addAtEnd = canUpload && isActive && !hasMore && !filter?.loved ? openUpload : undefined;
   const canRemove = isHost && Boolean(onPhotoRemoved) && (demo || Boolean(hostToken));
   // Guests can delete photos they shared from this browser (Phase 2c). The
   // list is only a hint for showing the button; the server re-checks.
@@ -318,12 +333,14 @@ export default function EventAlbum({
   const handle = eventHandle(eventName);
 
   const guestCount = useMemo(
-    () => new Set(photos.map((p) => p.guest_name?.trim().toLowerCase()).filter(Boolean)).size,
+    () => new Set(photos.filter((p) => !p.by_host).map((p) => p.guest_name?.trim().toLowerCase()).filter(Boolean)).size,
     [photos]
   );
   // Paged albums get exact totals from the server; the demo counts what it has.
   const photoTotal = totals ? Math.max(totals.photos, photos.length) : photos.length;
-  const guestTotal = totals ? Math.max(totals.guests, guestCount) : guestCount;
+  // The server counts guests by phone, like the guest list; names would count
+  // one guest twice if they changed their name.
+  const guestTotal = totals ? totals.guests : guestCount;
 
   // Load the next page when the end of the list comes near.
   const moreRef = useRef<HTMLDivElement>(null);
@@ -377,14 +394,20 @@ export default function EventAlbum({
   const activeTag = filter?.tag ?? null;
   const activeDay = filter?.day ?? null;
   const activeDayInfo = activeDay ? dayByDate.get(activeDay) ?? null : null;
-  /** Change the category / hashtag but keep the selected day. */
-  function filterWithin(extra: { category?: string; tag?: string } | null) {
+  const activeLoved = Boolean(filter?.loved);
+  /** Change the category / hashtag (or "Most loved") but keep the selected day. */
+  function filterWithin(extra: { category?: string; tag?: string; loved?: boolean } | null) {
     const next = { ...(activeDay ? { day: activeDay } : {}), ...(extra ?? {}) };
     setFilter(Object.keys(next).length ? next : null);
   }
   /** Pick a day (null = all days); a category / hashtag filter carries over. */
   function selectDay(day: string | null) {
-    const next = { ...(filter?.category ? { category: filter.category } : {}), ...(filter?.tag ? { tag: filter.tag } : {}), ...(day ? { day } : {}) };
+    const next = {
+      ...(filter?.category ? { category: filter.category } : {}),
+      ...(filter?.tag ? { tag: filter.tag } : {}),
+      ...(filter?.loved ? { loved: true } : {}),
+      ...(day ? { day } : {}),
+    };
     setFilter(Object.keys(next).length ? next : null);
     // Scrolled past the top of the photos: go back to it.
     const top = panelRef.current?.getBoundingClientRect().top ?? 0;
@@ -392,13 +415,19 @@ export default function EventAlbum({
   }
   const visible = useMemo(() => {
     if (serverFiltered || !filter) return photos;
-    return photos.filter((p) => photoMatches(p, filter));
+    const kept = photos.filter((p) => photoMatches(p, filter));
+    // /demo: "Most loved" sorts by likes like the server does.
+    return filter.loved ? [...kept].sort((a, b) => (b.like_count ?? 0) - (a.like_count ?? 0)) : kept;
   }, [photos, filter, serverFiltered]);
-  const filterLabel = activeCategory
-    ? lookupCategory(activeCategory)?.label ?? "this category"
-    : activeTag
-      ? `#${activeTag}`
-      : null;
+  const filterLabel = activeLoved
+    ? "Most loved"
+    : activeCategory
+      ? lookupCategory(activeCategory)?.label ?? "this category"
+      : activeTag
+        ? `#${activeTag}`
+        : null;
+  // Any likes yet? Then "Most loved" joins the filter circles.
+  const anyLoved = activeLoved || photos.some((p) => (p.like_count ?? 0) > 0);
   // "All days" on a multi-day album: the photos in runs by day.
   const dayGroups = useMemo(() => {
     const groups: { day: string; photos: Photo[] }[] = [];
@@ -409,7 +438,8 @@ export default function EventAlbum({
     }
     return groups;
   }, [visible]);
-  const grouped = multiDay && !activeDay;
+  // "Most loved" is in order of likes, not in runs by day.
+  const grouped = multiDay && !activeDay && !activeLoved;
   // Feed: which day's section is at the top of the screen.
   const [feedDay, setFeedDay] = useState<string | null>(null);
   useEffect(() => {
@@ -469,6 +499,13 @@ export default function EventAlbum({
     [photos, initialPhotoIds]
   );
   const openIndex = openId ? visible.findIndex((p) => p.id === openId) : -1;
+
+
+  /** Like / unlike; a failed save is rolled back and explained. */
+  async function likePhoto(photo: Photo, on: boolean) {
+    const error = await likes.setLiked(photo, on);
+    if (error) notify(error);
+  }
 
   function notify(message: string) {
     setToast(message);
@@ -952,7 +989,7 @@ export default function EventAlbum({
             </div>
           )}
 
-          {usedCategories.length > 0 && (
+          {(usedCategories.length > 0 || anyLoved) && (
             <nav
               aria-label="Filter by category"
               className={`no-scrollbar flex gap-3 overflow-x-auto px-3.5 py-1 lg:gap-8 lg:px-4 ${multiDay ? "mt-3 items-start lg:mt-8 lg:gap-4" : "mt-4 lg:mt-10"}`}
@@ -962,9 +999,19 @@ export default function EventAlbum({
                 emoji="✦"
                 bg="var(--btn)"
                 color="var(--btn-ink)"
-                pressed={!activeCategory && !activeTag}
+                pressed={!activeCategory && !activeTag && !activeLoved}
                 onClick={() => filterWithin(null)}
               />
+              {anyLoved && (
+                <Highlight
+                  label="Most loved"
+                  title="most loved"
+                  emoji="❤️"
+                  bg="var(--surface-3)"
+                  pressed={activeLoved}
+                  onClick={() => filterWithin(activeLoved ? null : { loved: true })}
+                />
+              )}
               {usedCategories.map((c) => (
                 <Highlight
                   key={c.id}
@@ -1115,6 +1162,9 @@ export default function EventAlbum({
                     canRemove={canRemovePhoto}
                     lookupCategory={lookupCategory}
                     showTime
+                    isLiked={likes.isLiked}
+                    onLike={canReact ? likePhoto : undefined}
+                    onComments={(p) => setCommentsId(p.id)}
                     onTag={(tag) => {
                       filterWithin({ tag });
                       scrollToPhotos();
@@ -1141,6 +1191,9 @@ export default function EventAlbum({
                 canRemove={canRemovePhoto}
                 lookupCategory={lookupCategory}
                 showTime={multiDay}
+                    isLiked={likes.isLiked}
+                    onLike={canReact ? likePhoto : undefined}
+                    onComments={(p) => setCommentsId(p.id)}
                 onTag={(tag) => {
                   filterWithin({ tag });
                   scrollToPhotos();
@@ -1178,7 +1231,7 @@ export default function EventAlbum({
       {canUpload && isActive && (
         <AddPhotoFab
           onClick={openUpload}
-          hidden={uploadOpen || openIndex >= 0 || removeTarget !== null || editTarget !== null || editOpen || infoOpen || qrOpen || planOpen}
+          hidden={uploadOpen || openIndex >= 0 || commentsId !== null || removeTarget !== null || editTarget !== null || editOpen || infoOpen || qrOpen || planOpen}
         />
       )}
 
@@ -1384,8 +1437,11 @@ export default function EventAlbum({
           onEdit={removeEnabled && onPhotoUpdated ? startEdit : undefined}
           canRemove={canRemovePhoto}
           removeLabel={(p) => (canRemove ? "Remove photo" : isMine(p) ? "Delete my photo" : "Remove photo")}
-          paused={removeTarget !== null || editTarget !== null}
+          paused={removeTarget !== null || editTarget !== null || commentsId !== null}
           lookupCategory={lookupCategory}
+          isLiked={likes.isLiked}
+          onLike={canReact ? likePhoto : undefined}
+          onComments={(p) => setCommentsId(p.id)}
           days={multiDay ? days : undefined}
           onMove={canRemove && multiDay ? startMove : undefined}
           onTag={(tag) => {
@@ -1395,6 +1451,19 @@ export default function EventAlbum({
           }}
         />
       )}
+
+      {/* Comments: after the viewer so the sheet sits on top of it. */}
+      <CommentsSheet
+        photo={commentsPhoto}
+        onClose={() => setCommentsId(null)}
+        eventId={eventId}
+        hostToken={isHost && !demo ? hostToken : undefined}
+        isHost={isHost}
+        canComment={canReact}
+        demo={demo}
+        onCounts={(id, counts) => onPhotoCounts?.(id, counts)}
+        onNotify={notify}
+      />
 
       {/* Host: move a photo to another day; after the viewer so it sits on top. */}
       <Sheet open={moveTarget !== null} onClose={() => !moving && setMoveTarget(null)} title="Move to another day">

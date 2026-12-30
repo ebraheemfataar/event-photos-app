@@ -103,6 +103,9 @@ test.describe("end-to-end", () => {
     const host = await (await browser.newContext()).newPage();
     await host.setViewportSize({ width: 390, height: 844 });
     await host.goto(ev.hostUrl);
+    // The dev server can reload a page while it compiles a route for another
+    // test worker; let it settle so the open sheet isn't wiped.
+    await host.waitForLoadState("networkidle");
     await host.getByRole("button", { name: /^Guests: see who's posted$/ }).click();
     const sheet = host.getByRole("dialog", { name: "Guests" });
     await expect(sheet.getByRole("button", { name: /^(Thandi|Tee), 3 photos$/ })).toBeVisible();

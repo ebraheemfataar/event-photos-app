@@ -16,7 +16,7 @@ every phase are in [`docs/design/snap-share-v4-spec.html`](design/snap-share-v4-
 | **2c** | **Upload limits + guests delete their own** | 🔧 Built (migrations 0009–0010) | M |
 | 3 | Host photo delete | ✅ Shipped (`306ed11`) | S |
 | 4 | Privacy extras: consent, storage cleanup, retention | Planned | S–M |
-| 5 | Likes & comments | Planned | M |
+| 5 | Likes & comments | 🔧 Built (migration 0022) | M |
 | 6 | Guest access: codes, approval, pass words | Planned | L |
 | **7a** | **"Your albums on this device"** (no login stopgap for My events) | 🔧 Built | S |
 | 7 | Host accounts, My events, settings, team | Planned | L |
@@ -138,20 +138,19 @@ Boards: *Guest — consent, delete own, report, limits*, *Handoff — safety, pr
 - **Storage cleanup:** an Edge Function / scheduled job (service role) purges files whose `photos` row was deleted (closes the gap noted in `0004`).
 - **Retention:** `events.delete_after` (default `created_at + 90 days`); a daily job deletes expired events and their files; a "This album closes on …" banner. (Host reminder emails come with accounts in Phase 7.)
 
-## Phase 5 — Likes & comments · Size M
+## Phase 5 — Likes & comments · Size M · 🔧 built (migration 0022)
 
 Boards: *Live feed*, *Story viewer*, *Comments sheet*, *States — empty, posting, like, comments*, *Handoff — likes & comments*.
 
-- Heart button + **double-tap to like** (never unlikes; white heart burst, off for reduced motion).
-- **Optimistic likes:** fill + count at once; roll back with a quiet toast if the save fails.
-- **Comments sheet:** bottom sheet, 6 quick emoji, name remembered from upload, max 300 chars, plain text.
-- Counts on grid tiles and feed posts; "Liked by X and N others"; "Most loved" tab on desktop.
-- Host can remove any comment.
-- Realtime for likes and comments (same Broadcast topic as photos).
+- ✅ Heart button under feed posts and on the viewer's right-hand rail + **double-tap a feed photo to like** (never unlikes; white heart burst, off for reduced motion).
+- ✅ **Optimistic likes:** fill + count at once; roll back with a message if the save fails. One like per browser per photo (guest hash), remembered by the server (`fetchMyLikes`).
+- ✅ **Comments sheet:** 6 quick emoji, "Add a comment as <name>…" (the name from their upload or last comment, kept in the browser), max 300 characters, plain text on one line. Guests delete their own; the host removes any and replies as "Host". Rate limits: 1 every 5 s and 30 an hour per browser, 300 an hour per network; blocked guests can't comment. A closed album shows comments read-only.
+- ✅ Counts on grid tiles (when there are any) and feed posts; "Liked by you and 13 others" / "14 likes"; "View all N comments".
+- ✅ **Most loved** filter circle (appears once anything has a like): the top 60 liked photos, most liked first; combines with a day.
+- ✅ Live: triggers keep `photos.like_count` / `comment_count` and broadcast `photo_reacted` ({id}) on `event:<id>`; albums verify with the server before updating counts or an open comments sheet.
+- Later: names in "Liked by Liam and 13 others" (likes are anonymous per browser), a likes stat in the header, likes per guest in the guest list.
 
-**DB (`likes_comments` migration, sketch in the handoff board):** `photo_likes (photo_id, device_id)`, `photo_comments (id, photo_id, guest_name, body)`, a `photo_stats` view, `unlike_photo` and `host_delete_comment(comment_id, host_token)` RPCs. Reads go through the server like photos (Phase 2b); comments get the same rate limits as uploads (1 per 5 s).
-
-**Depends on:** 2b (reads), 2c (device id, rate limits).
+**DB (0022):** `photo_likes (photo_id, guest_hash, event_id)`, `photo_comments (id, photo_id, event_id, guest_hash, by_host, guest_name, body, ip_hash)`, both RLS on with no policies (server only, `lib/reactionActions.ts`). Tests: `tests/reactions.spec.ts`.
 
 ## Phase 6 — Guest access · Size L
 

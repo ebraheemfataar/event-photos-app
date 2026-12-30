@@ -68,6 +68,7 @@ export default function DemoAlbum({
         mode={mode}
         guestUrl={guestUrl}
         onPhotoRemoved={(id) => setPhotos((prev) => prev.filter((p) => p.id !== id))}
+        onPhotoCounts={(id, counts) => setPhotos((prev) => prev.map((p) => (p.id === id ? { ...p, ...counts } : p)))}
         onPhotoUpdated={(id, changes) => setPhotos((prev) => prev.map((p) => (p.id === id ? { ...p, ...changes } : p)))}
         onDemoEdit={applyDetails}
         onCategoriesSaved={applyCategories}
